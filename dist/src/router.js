@@ -4,7 +4,7 @@
  * Provides functions to convert Express-style path patterns to regular expressions
  * and to match incoming request paths against route patterns.
  */
-const parameterPattern = /:([A-Za-z_][A-Za-z0-9_]*)/g;
+const parameterPattern = /:([A-Za-z_][A-Za-z0-9_]*)(\*)?/g;
 function escapeRegex(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -14,7 +14,10 @@ function escapeRegex(value) {
  * Converts path patterns like '/users/:id/posts/:postId' into a regular expression
  * and extracts the parameter names for later matching.
  *
- * @param path - Path pattern with optional parameters using colon syntax (e.g., ':id')
+ * A final `:name*` parameter captures a non-empty remainder, including slashes.
+ * It must occupy the entire final path segment.
+ *
+ * @param path - Path pattern with named parameters such as ':id' or ':path*'
  * @returns Object with compiled regex pattern and extracted parameter names
  *
  * @example
@@ -32,10 +35,15 @@ export function pathToRegex(path) {
     let regexPattern = '';
     let lastIndex = 0;
     for (const match of path.matchAll(parameterPattern)) {
+        const catchAll = match[2] === '*';
+        const endIndex = match.index + match[0].length;
+        if (catchAll && (path[match.index - 1] !== '/' || endIndex !== path.length)) {
+            throw new TypeError('Catch-all parameters must occupy the entire final path segment');
+        }
         regexPattern += escapeRegex(path.slice(lastIndex, match.index));
-        regexPattern += '([^/]+)';
+        regexPattern += catchAll ? '(.+)' : '([^/]+)';
         paramNames.push(match[1]);
-        lastIndex = match.index + match[0].length;
+        lastIndex = endIndex;
     }
     regexPattern += escapeRegex(path.slice(lastIndex));
     const pattern = new RegExp(`^${regexPattern}$`);

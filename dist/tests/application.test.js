@@ -391,6 +391,27 @@ suite('Application', () => {
                 .value(responsePromise)
                 .value({ tag: ['one', 'two'], single: 'value' }).deepEqual;
         });
+        TestBattery.test('should route catch-all parameters through a context', async (battery) => {
+            const app = createTestApp({ requiresAuth: false });
+            const context = createRouteContext(app, '/nested');
+            context.get('/:param1/:param_n*', async (req, res) => {
+                await res.json(req.params);
+            });
+            const port = await app.listen(0);
+            try {
+                const response = await fetch(`http://localhost:${port}/nested/my-param1/my-param2/my-param3`);
+                const params = await response.json();
+                battery.test('catch-all value reaches the handler as one string')
+                    .value(params)
+                    .value({
+                    param1: 'my-param1',
+                    param_n: 'my-param2/my-param3',
+                }).deepEqual;
+            }
+            finally {
+                await app.close();
+            }
+        });
         TestBattery.test('should handle POST request with body', (battery) => {
             const app = createTestApp({ requiresAuth: false });
             let capturedBody;

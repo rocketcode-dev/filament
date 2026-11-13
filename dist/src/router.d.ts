@@ -13,7 +13,10 @@ export interface PathMatch {
  * Converts path patterns like '/users/:id/posts/:postId' into a regular expression
  * and extracts the parameter names for later matching.
  *
- * @param path - Path pattern with optional parameters using colon syntax (e.g., ':id')
+ * A final `:name*` parameter captures a non-empty remainder, including slashes.
+ * It must occupy the entire final path segment.
+ *
+ * @param path - Path pattern with named parameters such as ':id' or ':path*'
  * @returns Object with compiled regex pattern and extracted parameter names
  *
  * @example

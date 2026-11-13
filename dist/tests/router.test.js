@@ -4,6 +4,41 @@ import TestBattery from 'test-battery';
 import { pathToRegex, matchPath } from '../src/router.js';
 describe('Router utilities', () => {
     describe('pathToRegex', () => {
+        TestBattery.test('should capture the remaining path', () => {
+            const { pattern, paramNames } = pathToRegex('/base/:param1/:param_n*');
+            const prefix = '/base/value1';
+            for (const remainder of [
+                'value2',
+                'value2/value3',
+                'value2/value3/value4',
+            ]) {
+                assert.deepEqual(matchPath(`${prefix}/${remainder}`, pattern, paramNames)?.params, { param1: 'value1', param_n: remainder });
+            }
+            assert.equal(matchPath(prefix, pattern, paramNames), null);
+            assert.equal(matchPath(`${prefix}/`, pattern, paramNames), null);
+            assert.deepEqual(matchPath(`${prefix}/value%20two/value3`, pattern, paramNames)
+                ?.params, {
+                param1: 'value1',
+                param_n: 'value two/value3',
+            });
+        });
+        TestBattery.test('should restrict catch-alls to the final segment', () => {
+            for (const path of [
+                '/:path*/file',
+                '/:path*.zip',
+                '/prefix:path*',
+                '/:first*/:second*',
+            ]) {
+                assert.throws(() => pathToRegex(path), /entire final path segment/);
+            }
+            const { pattern, paramNames } = pathToRegex('/:path*');
+            assert.deepEqual(matchPath('/one/two', pattern, paramNames)?.params, { path: 'one/two' });
+        });
+        TestBattery.test('should preserve literal asterisks', () => {
+            const { pattern } = pathToRegex('/files/*');
+            assert.equal(pattern.test('/files/*'), true);
+            assert.equal(pattern.test('/files/example.zip'), false);
+        });
         TestBattery.test('should convert simple path without parameters', (battery) => {
             const { pattern, paramNames } = pathToRegex('/users');
             battery.test('should have no param names')

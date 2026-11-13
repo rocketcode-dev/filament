@@ -463,9 +463,22 @@ app.get('/posts/:postId/comments/:commentId', {}, async (req, res) => {
 ```
 
 Static path text is matched literally, and parameter values are percent-decoded.
-Paths must begin with `/` and match the entire request path. Filament does not
-interpret wildcards, optional segments, or regular-expression syntax in route
-strings. Register explicit paths when those forms are needed.
+Paths must begin with `/` and match the entire request path. Ordinary parameters
+capture one non-empty segment. A catch-all parameter such as `:filename*` must
+occupy the entire final segment and captures a non-empty remainder, including
+slashes, as a single string:
+
+```typescript
+app.get('/media/:permalink/:filename*', {}, async (req, res) => {
+  // /media/gateway-extensions/example-2/extension.zip
+  // req.params.filename === 'example-2/extension.zip'
+  await res.json(req.params);
+});
+```
+
+A catch-all does not match a missing or empty remainder. Other asterisks remain
+literal. Filament does not interpret optional segments or regular-expression
+syntax in route strings.
 
 ## Request Size Limit
 
@@ -556,6 +569,11 @@ Full TypeScript support with strict typing:
 - Compile-time validation of endpoint-rule interfaces
 
 ## Release Notes
+
+### Version 0.6.1
+
+Added catch-all path parameters, e.g. `/:param1/:param2*`, that capture the
+remainder of the URL path.
 
 ### Version 0.6.0
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { suite, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   ContextMeta,
   createApp,
@@ -106,20 +106,36 @@ suite('Request isolation under high concurrency', () => {
     const port = await app.listen(0);
     try {
       const requestCount = 360;
-      const results = await Promise.all(Array.from({ length: requestCount }, async (_, index) => {
-        const requestId = `request-${index}`;
-        const kind = index % 3 === 0 ? 'alpha' : index % 3 === 1 ? 'beta' : 'failure';
-        const response = await fetch(`http://127.0.0.1:${port}/${kind}/${index}`, {
-          headers: { 'X-Request-Id': requestId },
-        });
-        return {
-          index,
-          kind,
-          status: response.status,
-          transformedHeader: response.headers.get('x-transformed-request'),
-          body: await response.json() as Result,
-        };
-      }));
+      // Bound simultaneous connections to avoid exhausting the local TCP
+      // accept queue while keeping requests interleaved across every route.
+      const concurrency = 40;
+      const workers = Array.from({ length: concurrency }, async (_, worker) => {
+        const results = [];
+        for (let index = worker; index < requestCount; index += concurrency) {
+          const requestId = `request-${index}`;
+          const kind = index % 3 === 0
+            ? 'alpha'
+            : index % 3 === 1 ? 'beta' : 'failure';
+          const response = await fetch(
+            `http://127.0.0.1:${port}/${kind}/${index}`,
+            { headers: { 'X-Request-Id': requestId } },
+          );
+          results.push({
+            index,
+            kind,
+            status: response.status,
+            transformedHeader: response.headers.get('x-transformed-request'),
+            body: await response.json() as Result,
+          });
+        }
+        return results;
+      });
+      // Let all workers finish before closing the server, even after failure.
+      const settled = await Promise.allSettled(workers);
+      const results = settled.flatMap(result => {
+        if (result.status === 'fulfilled') return result.value;
+        throw result.reason;
+      });
 
       assert.equal(results.length, requestCount);
       for (const result of results) {
