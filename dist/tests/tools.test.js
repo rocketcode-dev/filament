@@ -151,26 +151,89 @@ describe('tools', () => {
         assert.throws(() => normalizeByteSize('two megabytes'), /Invalid/);
         assert.throws(() => normalizeByteSize(-1), /non-negative/);
     });
-    test('normalizeHeaderName canonicalizes common input styles', () => {
-        assert.equal(normalizeHeaderName('content-type'), 'Content-Type');
-        assert.equal(normalizeHeaderName('contentType'), 'Content-Type');
-        assert.equal(normalizeHeaderName(' content  type'), 'Content-Type');
-        assert.equal(normalizeHeaderName('ETAG'), 'ETag');
-        assert.equal(normalizeHeaderName('te'), 'TE');
-        assert.equal(normalizeHeaderName('x-api-key'), 'X-API-Key');
-        assert.equal(normalizeHeaderName('content-md5'), 'Content-MD5');
-        assert.equal(normalizeHeaderName('www-authenticate'), 'WWW-Authenticate');
-        assert.equal(normalizeHeaderName('x-xss-protection'), 'X-XSS-Protection');
-        assert.equal(normalizeHeaderName('x-rate-limit-remaining'), 'X-RateLimit-Remaining');
-        assert.equal(normalizeHeaderName('xRateLimitRemaining'), 'X-RateLimit-Remaining');
-        assert.equal(normalizeHeaderName('secWebSocketKey'), 'Sec-WebSocket-Key');
-        assert.equal(normalizeHeaderName('WWWAuthenticate'), 'WWW-Authenticate');
-        assert.equal(normalizeHeaderName('xAPIKey'), 'X-API-Key');
-        assert.equal(normalizeHeaderName('sec-ch-ua'), 'Sec-CH-UA');
-        assert.equal(normalizeHeaderName('mime_version'), 'MIME-Version');
-        assert.equal(normalizeHeaderName('contentMD5'), 'Content-MD5');
-        assert.equal(normalizeHeaderName('X-Rapid-Limit'), 'X-Rapid-Limit');
-        assert.equal(normalizeHeaderName('X-Separate-Limit'), 'X-Separate-Limit');
+    test('normalizeHeaderName applies conventional casing and special tokens', () => {
+        const cases = {
+            'content-type': 'Content-Type',
+            ETAG: 'ETag',
+            te: 'TE',
+            'x-api-key': 'X-API-Key',
+            'content-md5': 'Content-MD5',
+            'www-authenticate': 'WWW-Authenticate',
+            'x-xss-protection': 'X-XSS-Protection',
+            'x-ratelimit-remaining': 'X-RateLimit-Remaining',
+            'sec-websocket-key': 'Sec-WebSocket-Key',
+            'sec-ch-ua': 'Sec-CH-UA',
+            'mime-version': 'MIME-Version',
+            'cdn-dnt-dns-nel': 'CDN-DNT-DNS-NEL',
+            'x-etag': 'X-ETag',
+        };
+        for (const [input, expected] of Object.entries(cases)) {
+            assert.equal(normalizeHeaderName(input), expected);
+            assert.equal(normalizeHeaderName(input.toUpperCase()), expected);
+            assert.equal(normalizeHeaderName(expected), expected);
+        }
+    });
+    test('normalizeHeaderName covers registered casing exceptions', () => {
+        const names = [
+            'ALPN',
+            'AMP-Cache-Transform',
+            'CalDAV-Timezones',
+            'CMCD-Object',
+            'CMSD-Dynamic',
+            'Expect-CT',
+            'CTA-Common-Access-Token',
+            'DASL',
+            'DAV',
+            'EDIINT-Features',
+            'OData-EntityId',
+            'GetProfile',
+            'Sec-GPC',
+            'HTTP2-Settings',
+            'A-IM',
+            'Detached-JWS',
+            'OData-MaxVersion',
+            'OData-Version',
+            'OSCORE',
+            'OSLC-Core-Version',
+            'P3P',
+            'PEP-Info',
+            'PICS-Label',
+            'ProfileObject',
+            'SetProfile',
+            'SLUG',
+            'SoapAction',
+            'TCN',
+            'TTL',
+            'Connect-UDP-Bind',
+            'Status-URI',
+            'Last-Event-ID',
+            'DPoP-Nonce',
+        ];
+        for (const name of names) {
+            assert.equal(normalizeHeaderName(name.toLowerCase()), name);
+            assert.equal(normalizeHeaderName(name.toUpperCase()), name);
+            assert.equal(normalizeHeaderName(name), name);
+        }
+    });
+    test('normalizeHeaderName preserves all non-casing distinctions', () => {
+        const cases = {
+            contentType: 'Contenttype',
+            contentMD5: 'Contentmd5',
+            ' content  type ': ' content  type ',
+            mime_version: 'Mime_version',
+            'x-rate-limit-remaining': 'X-Rate-Limit-Remaining',
+            'sec-web-socket-key': 'Sec-Web-Socket-Key',
+            'e-tag': 'E-Tag',
+            '-x--api-key-': '-X--API-Key-',
+            'x.foo!bar': 'X.foo!bar',
+            constructor: 'Constructor',
+            ['__proto__']: '__proto__',
+            '': '',
+        };
+        for (const [input, expected] of Object.entries(cases)) {
+            assert.equal(normalizeHeaderName(input), expected);
+            assert.equal(expected.toLowerCase(), input.toLowerCase());
+        }
     });
 });
 //# sourceMappingURL=tools.test.js.map

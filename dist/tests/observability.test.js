@@ -19,7 +19,7 @@ suite('Observability', () => {
         const factory = new RequestIdFactory('filament-invalid-pod-name');
         assert.match(factory.serviceId, /^[0-9a-z]{5}$/);
     });
-    test('captures streaming chunks before commit and then stops', async () => {
+    test('omits streaming bodies while preserving delivery and traces', async () => {
         const snapshots = [];
         const app = createApp({
             application: {
@@ -43,7 +43,7 @@ suite('Observability', () => {
             const response = await fetch(`http://127.0.0.1:${port}/stream`);
             assert.equal(await response.text(), 'onetwo');
             await new Promise(resolve => setImmediate(resolve));
-            assert.equal(snapshots[0].responseInfo?.body, 'onetwo');
+            assert.equal(snapshots[0].responseInfo?.body, undefined);
             assert.deepEqual(snapshots[0].trace?.map(entry => [entry.type, entry.endStatus]), [
                 ['system', 'open'],
                 ['route', 'committed'],
@@ -108,8 +108,7 @@ suite('Observability', () => {
             await res.send('not observed');
         });
         app.get('/dynamic-opt-out', { label: 'opt-out' }, async function optOut(req, res) {
-            var _a;
-            (_a = req.context).application ?? (_a.application = {});
+            req.context.application ??= {};
             req.context.application.observability = { enabled: false };
             await res.send('not observed');
         });

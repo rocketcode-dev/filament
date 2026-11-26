@@ -107,7 +107,7 @@ function compileExample(example: Example): Promise<Compilation> {
       try {
         const result = await execFileAsync(process.execPath, [
           compiler,
-          '--target', 'ES2020',
+          '--target', 'ES2024',
           '--module', 'NodeNext',
           '--moduleResolution', 'NodeNext',
           '--strict',

@@ -1,3 +1,53 @@
+const HEADER_SPECIAL_TOKENS = {
+    alpn: 'ALPN',
+    amp: 'AMP',
+    api: 'API',
+    caldav: 'CalDAV',
+    cdn: 'CDN',
+    ch: 'CH',
+    cmcd: 'CMCD',
+    cmsd: 'CMSD',
+    ct: 'CT',
+    cta: 'CTA',
+    dasl: 'DASL',
+    dav: 'DAV',
+    dns: 'DNS',
+    dnt: 'DNT',
+    dpop: 'DPoP',
+    ediint: 'EDIINT',
+    entityid: 'EntityId',
+    etag: 'ETag',
+    getprofile: 'GetProfile',
+    gpc: 'GPC',
+    http2: 'HTTP2',
+    id: 'ID',
+    im: 'IM',
+    jws: 'JWS',
+    maxversion: 'MaxVersion',
+    md5: 'MD5',
+    mime: 'MIME',
+    nel: 'NEL',
+    odata: 'OData',
+    oscore: 'OSCORE',
+    oslc: 'OSLC',
+    p3p: 'P3P',
+    pep: 'PEP',
+    pics: 'PICS',
+    profileobject: 'ProfileObject',
+    ratelimit: 'RateLimit',
+    setprofile: 'SetProfile',
+    slug: 'SLUG',
+    soapaction: 'SoapAction',
+    tcn: 'TCN',
+    te: 'TE',
+    ttl: 'TTL',
+    ua: 'UA',
+    udp: 'UDP',
+    uri: 'URI',
+    websocket: 'WebSocket',
+    www: 'WWW',
+    xss: 'XSS',
+};
 function isObject(value) {
     return value !== null && typeof value === 'object';
 }
@@ -147,19 +197,34 @@ function deepClone(value, seen = new WeakMap()) {
     for (const key of Reflect.ownKeys(value)) {
         if (Array.isArray(value) && key === 'length')
             continue;
-        clone[key] = deepClone(value[key], seen);
+        Object.defineProperty(clone, key, {
+            value: deepClone(value[key], seen),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+        });
     }
     return clone;
 }
 function mergeInto(result, source) {
     for (const key of Reflect.ownKeys(source)) {
         const sourceValue = source[key];
-        const resultValue = result[key];
+        // avoid reading inherited properties
+        const resultValue = Object.hasOwn(result, key)
+            ? result[key]
+            : undefined;
         if (isPlainObject(sourceValue) && isPlainObject(resultValue)) {
             mergeInto(resultValue, sourceValue);
         }
         else {
-            result[key] = deepClone(sourceValue);
+            Object.defineProperties(result, {
+                [key]: {
+                    value: deepClone(sourceValue),
+                    enumerable: true,
+                    writable: true,
+                    configurable: true,
+                },
+            });
         }
     }
 }
@@ -213,61 +278,14 @@ export function normalizeByteSize(value) {
     return result;
 }
 /**
- * Present a header name in conventional upper-kebab form. Camel case, spaces,
- * and underscores are accepted, with explicit casing for common acronyms and
- * compound field-name fragments.
+ * Apply conventional header casing, including common acronyms and compound
+ * tokens. Preserve every non-casing distinction, including separators.
  */
 export function normalizeHeaderName(name) {
-    const normalized = name
-        .trim()
-        .replace(/[\s_]+/g, '-')
-        .replace(/([a-z\d])([A-Z])/g, '$1-$2')
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
-        .replace(/-+/g, '-')
-        .replace(/^-|-$/g, '')
-        .toLowerCase();
-    const fixedHeaders = {
-        'contentmd5': 'Content-MD5',
-        'e-tag': 'ETag',
-        'etag': 'ETag',
-        'te': 'TE',
-    };
-    if (fixedHeaders[normalized])
-        return fixedHeaders[normalized];
-    const specialTokens = {
-        api: 'API',
-        cdn: 'CDN',
-        ch: 'CH',
-        dnt: 'DNT',
-        dns: 'DNS',
-        md5: 'MD5',
-        mime: 'MIME',
-        nel: 'NEL',
-        te: 'TE',
-        ua: 'UA',
-        www: 'WWW',
-        xss: 'XSS',
-    };
-    const tokens = normalized ? normalized.split('-') : [];
-    const result = [];
-    for (let index = 0; index < tokens.length; index++) {
-        const token = tokens[index];
-        const nextToken = tokens[index + 1];
-        if (token === 'rate' && nextToken === 'limit') {
-            result.push('RateLimit');
-            index++;
-        }
-        else if (token === 'web' && nextToken === 'socket') {
-            result.push('WebSocket');
-            index++;
-        }
-        else if (token === 'websocket') {
-            result.push('WebSocket');
-        }
-        else {
-            result.push(specialTokens[token] ?? token.charAt(0).toUpperCase() + token.slice(1));
-        }
-    }
-    return result.join('-');
+    // Casing exceptions from the IANA HTTP Field Name Registry, including
+    // provisional and legacy fields: https://www.iana.org/assignments/http-fields
+    return name.toLowerCase().split('-').map(token => (Object.hasOwn(HEADER_SPECIAL_TOKENS, token)
+        ? HEADER_SPECIAL_TOKENS[token]
+        : token.charAt(0).toUpperCase() + token.slice(1))).join('-');
 }
 //# sourceMappingURL=tools.js.map

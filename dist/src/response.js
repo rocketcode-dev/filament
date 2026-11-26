@@ -16,40 +16,56 @@ import EventEmitter from 'events';
  */
 export class Response extends EventEmitter {
     /**
+     * The NodeJS native HTTP(S) response
+     */
+    serverResponse;
+    context;
+    _statusCode = 200;
+    _body = null;
+    _headers = new Headers('response');
+    _headersSent = false;
+    /**
+     * Set to `true` if a chunk has been sent in streaming mode. This will
+     * prevent `send()` from calculating `Content-Length`.
+     */
+    _chunked = false;
+    /**
+     * Streaming mode. If this is `undefined` it is calculated based on the
+     * application context.
+     */
+    _streaming;
+    /**
+     * Set to `true` when the streaming mode cannot be changed anymore.
+     */
+    _streamingModeLocked = false;
+    /**
+     * Set to `true` by `this.end()` and `'pending'` by `this.send()`. Whenever
+     * this is truthy, the `this.json()`, `this.send()` and `this.sendChunk()`
+     * send methods can no longer add data. A closed, buffered response remains
+     * mutable for route response transformers until commit. Note the
+     * `this.closed` accessor treats `'pending'` as `true`.
+     */
+    _closed = false;
+    /**
+     * Set to true when all data has been truly sent, no modifications are
+     * possible for anything. Stops transforms.
+     */
+    _committed = false;
+    /** Set when the native response closes before it finishes. */
+    _disconnected = false;
+    /** Lets pending native operations settle promptly after a disconnect. */
+    _disconnectPromise;
+    _resolveDisconnect;
+    /** The shared completion promises for idempotent lifecycle operations. */
+    _endPromise;
+    _commitPromise;
+    /**
      * Creates a new response handler.
      *
      * @param serverResponse - The underlying server response
      */
     constructor(serverResponse, context = {}) {
         super();
-        this._statusCode = 200;
-        this._body = null;
-        this._headers = new Headers('response');
-        this._headersSent = false;
-        /**
-         * Set to `true` if a chunk has been sent in streaming mode. This will
-         * prevent `send()` from calculating `Content-Length`.
-         */
-        this._chunked = false;
-        /**
-         * Set to `true` when the streaming mode cannot be changed anymore.
-         */
-        this._streamingModeLocked = false;
-        /**
-         * Set to `true` by `this.end()` and `'pending'` by `this.send()`. Whenever
-         * this is truthy, the `this.json()`, `this.send()` and `this.sendChunk()`
-         * send methods can no longer add data. A closed, buffered response remains
-         * mutable for route response transformers until commit. Note the
-         * `this.closed` accessor treats `'pending'` as `true`.
-         */
-        this._closed = false;
-        /**
-         * Set to true when all data has been truly sent, no modifications are
-         * possible for anything. Stops transforms.
-         */
-        this._committed = false;
-        /** Set when the native response closes before it finishes. */
-        this._disconnected = false;
         this.context = context;
         this.serverResponse = serverResponse;
         this._disconnectPromise = new Promise(resolve => {
@@ -187,7 +203,7 @@ export class Response extends EventEmitter {
     commit() {
         if (this.disconnected) {
             this._closed = true;
-            return this._commitPromise || (this._commitPromise = Promise.resolve());
+            return this._commitPromise ||= Promise.resolve();
         }
         if (!this.closed) {
             throw new Error('Cannot commit an open response');
@@ -359,7 +375,7 @@ export class Response extends EventEmitter {
             return Promise.race([nativeWrite, this._disconnectPromise]);
         }
         else {
-            (this._body || (this._body = [])).push(data);
+            (this._body ||= []).push(data);
             return this.end();
         }
     }
@@ -390,7 +406,7 @@ export class Response extends EventEmitter {
                 });
             }
             else {
-                (this._body || (this._body = [])).push(data);
+                (this._body ||= []).push(data);
                 resolve();
             }
         });

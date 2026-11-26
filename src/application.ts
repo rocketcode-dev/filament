@@ -365,7 +365,7 @@ export class Application<
     const startTime = Date.now();
     const method = (nodeReq.method || 'GET').toUpperCase() as HttpMethod;
     let path = nodeReq.url?.split('?', 1)[0] || '/';
-    const query: Record<string, string | string[]> = {};
+    const query: Record<string, string | string[]> = Object.create(null);
     let requestTargetError: HttpError | undefined;
     let parsedUrl: URL | undefined;
     const origin = requestOrigin(nodeReq);
@@ -379,11 +379,13 @@ export class Application<
 
       // Parse query parameters
       url.searchParams.forEach((value, key) => {
-        const existing = query[key];
-        if (existing) {
-          query[key] = Array.isArray(existing)
-            ? [...existing, value]
-            : [existing, value];
+        if (Object.hasOwn(query, key)) {
+          const existing = query[key];
+          if (Array.isArray(existing)) {
+            existing.push(value);
+          } else {
+            query[key] = [existing, value];
+          }
         } else {
           query[key] = value;
         }

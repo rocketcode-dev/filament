@@ -384,14 +384,14 @@ export class RequestObserver<
   private responseData(data: Buffer, res: Response): void {
     if (this.stopped || !this.canCollect()) return;
     const settings = this.effectiveSettings(this.fixedStatus);
-    if (!settings.responseBody || !res.streaming) return;
+    if (!settings.responseBody || res.streaming) return;
     this.responseChunks.push(Buffer.from(data));
   }
 
   private responseEnded(res: Response): void {
     if (this.stopped || !this.canCollect()) return;
     const settings = this.effectiveSettings(this.fixedStatus);
-    if (!settings.responseBody || !res.streaming) return;
+    if (!settings.responseBody || res.streaming) return;
     this.responseInfo().body = Buffer.concat(this.responseChunks).toString();
   }
 

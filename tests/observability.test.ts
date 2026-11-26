@@ -28,7 +28,7 @@ suite('Observability', () => {
     assert.match(factory.serviceId, /^[0-9a-z]{5}$/);
   });
 
-  test('captures streaming chunks before commit and then stops', async () => {
+  test('omits streaming bodies while preserving delivery and traces', async () => {
     const snapshots: ObservedInfo[] = [];
     const app = createApp<FrameworkMeta, ContextMeta>({
       application: {
@@ -57,7 +57,7 @@ suite('Observability', () => {
       assert.equal(await response.text(), 'onetwo');
       await new Promise(resolve => setImmediate(resolve));
 
-      assert.equal(snapshots[0].responseInfo?.body, 'onetwo');
+      assert.equal(snapshots[0].responseInfo?.body, undefined);
       assert.deepEqual(
         snapshots[0].trace?.map(entry => [entry.type, entry.endStatus]),
         [

@@ -51,9 +51,10 @@ const defaultNonRepeatingHeaders = {
     ].map(h => h.toLowerCase()))
 };
 export class Headers {
+    _frozen = false;
+    _headerPairs = [];
+    headerRepeatability;
     constructor(headerRepeatability, ...initialHeaders) {
-        this._frozen = false;
-        this._headerPairs = [];
         this.headerRepeatability = typeof headerRepeatability === 'string'
             ? { defaultNonRepeatableSet: headerRepeatability }
             : headerRepeatability;

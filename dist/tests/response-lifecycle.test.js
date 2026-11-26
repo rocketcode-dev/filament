@@ -3,16 +3,13 @@ import { suite } from 'node:test';
 import TestBattery from 'test-battery';
 import { Response } from '../src/response.js';
 class ControlledServerResponse extends EventEmitter {
-    constructor() {
-        super(...arguments);
-        this.writes = [];
-        this.heads = [];
-        this.writeCallbacks = [];
-        this.endCallbacks = [];
-        this.endCalls = 0;
-        this.destroyed = false;
-        this.writableFinished = false;
-    }
+    writes = [];
+    heads = [];
+    writeCallbacks = [];
+    endCallbacks = [];
+    endCalls = 0;
+    destroyed = false;
+    writableFinished = false;
     writeHead(status, headers) {
         this.heads.push({ status, headers });
         return this;

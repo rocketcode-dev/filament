@@ -80,7 +80,7 @@ function compileExample(example) {
             try {
                 const result = await execFileAsync(process.execPath, [
                     compiler,
-                    '--target', 'ES2020',
+                    '--target', 'ES2024',
                     '--module', 'NodeNext',
                     '--moduleResolution', 'NodeNext',
                     '--strict',
@@ -153,7 +153,7 @@ async function findAvailablePort() {
     return port;
 }
 async function waitForServer(child, port, readOutput) {
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 3_000;
     while (Date.now() < deadline) {
         if (child.exitCode !== null || child.signalCode !== null) {
             throw new Error(`Example exited before listening:\n${readOutput()}`);

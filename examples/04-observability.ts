@@ -129,6 +129,8 @@ app.get('/echo', {
   },
   service: 'echo-service',
 }, async function echo(req, res) {
+  // Response-body observation requires buffered mode.
+  res.streaming = false;
   const retainResponseBody = req.query.responseBody === 'true';
   const retainTrace = req.query.trace === 'true';
   if (!retainResponseBody || !retainTrace) {

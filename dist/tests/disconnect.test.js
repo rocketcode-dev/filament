@@ -55,7 +55,7 @@ test('reports a real client disconnect and suppresses later writes', async () =>
         });
         await Promise.race([
             finalization,
-            delay(2000).then(() => {
+            delay(2_000).then(() => {
                 throw new Error('Timed out waiting for disconnect finalization');
             }),
         ]);
@@ -107,7 +107,7 @@ test('detects a disconnect before headers and skips buffered transformers', asyn
         request.destroy();
         await Promise.race([
             finalization,
-            delay(2000).then(() => {
+            delay(2_000).then(() => {
                 throw new Error('Timed out waiting for pre-header disconnect');
             }),
         ]);

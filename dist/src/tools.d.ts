@@ -40,9 +40,8 @@ export declare function deepMerge<T extends object>(defaultMeta: T, ...sourcesAn
  */
 export declare function normalizeByteSize(value: number | string): number;
 /**
- * Present a header name in conventional upper-kebab form. Camel case, spaces,
- * and underscores are accepted, with explicit casing for common acronyms and
- * compound field-name fragments.
+ * Apply conventional header casing, including common acronyms and compound
+ * tokens. Preserve every non-casing distinction, including separators.
  */
 export declare function normalizeHeaderName(name: string): string;
 export {};

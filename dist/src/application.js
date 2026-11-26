@@ -40,12 +40,16 @@ import { RequestIdFactory, registeredPolicyName, RequestObserver, requestOrigin,
  * ```
  */
 export class Application {
+    routes = [];
+    middlewares = [];
+    errorHandlers = [];
+    finalizers = [];
+    transformers = [];
+    defaultMeta;
+    defaultContext;
+    server;
+    requestIdFactory;
     constructor(defaultMeta, defaultContext) {
-        this.routes = [];
-        this.middlewares = [];
-        this.errorHandlers = [];
-        this.finalizers = [];
-        this.transformers = [];
         this.defaultMeta = this.mergeMeta(defaultMeta);
         this.defaultContext = deepMerge(defaultContext);
     }
@@ -277,7 +281,7 @@ export class Application {
         const startTime = Date.now();
         const method = (nodeReq.method || 'GET').toUpperCase();
         let path = nodeReq.url?.split('?', 1)[0] || '/';
-        const query = {};
+        const query = Object.create(null);
         let requestTargetError;
         let parsedUrl;
         const origin = requestOrigin(nodeReq);
@@ -286,11 +290,14 @@ export class Application {
             path = url.pathname;
             // Parse query parameters
             url.searchParams.forEach((value, key) => {
-                const existing = query[key];
-                if (existing) {
-                    query[key] = Array.isArray(existing)
-                        ? [...existing, value]
-                        : [existing, value];
+                if (Object.hasOwn(query, key)) {
+                    const existing = query[key];
+                    if (Array.isArray(existing)) {
+                        existing.push(value);
+                    }
+                    else {
+                        query[key] = [existing, value];
+                    }
                 }
                 else {
                     query[key] = value;
@@ -405,7 +412,7 @@ export class Application {
         if (typeof parameters[1] !== 'string' && parameters[1] !== undefined) {
             parameters.splice(1, 0, undefined);
         }
-        parameters[3] ?? (parameters[3] = {});
+        parameters[3] ??= {};
         protocol = parameters[0];
         ip = parameters[1];
         port = parameters[2];
@@ -419,7 +426,7 @@ export class Application {
         }
         // One identifier namespace is shared by every request for this
         // application's server lifetime, including a close/listen cycle.
-        this.requestIdFactory ?? (this.requestIdFactory = new RequestIdFactory(process.env.POD_NAME));
+        this.requestIdFactory ??= new RequestIdFactory(process.env.POD_NAME);
         return new Promise((resolve, reject) => {
             const listener = (req, res) => {
                 this.handleRequest(req, res).catch((err) => {
@@ -535,6 +542,9 @@ export function createApp(defaultMeta, defaultContext) {
     return new Application(defaultMeta, defaultContext);
 }
 export class RouteContext {
+    app;
+    bases;
+    metas;
     constructor(app, ...basesAndMetas) {
         this.app = app;
         this.bases = [];

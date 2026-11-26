@@ -99,7 +99,8 @@ app.get('/echo', {
     },
     service: 'echo-service',
 }, async function echo(req, res) {
-    var _a;
+    // Response-body observation requires buffered mode.
+    res.streaming = false;
     const retainResponseBody = req.query.responseBody === 'true';
     const retainTrace = req.query.trace === 'true';
     if (!retainResponseBody || !retainTrace) {
@@ -108,7 +109,7 @@ app.get('/echo', {
             suppression.responseBody = false;
         if (!retainTrace)
             suppression.trace = false;
-        (_a = req.context).application ?? (_a.application = {});
+        req.context.application ??= {};
         req.context.application.observability = {
             200: suppression,
         };

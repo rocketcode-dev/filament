@@ -107,7 +107,7 @@ function maximumSettings(observability) {
     }
     for (const candidate of candidates) {
         for (const field of observationFields) {
-            settings[field] || (settings[field] = candidate[field]);
+            settings[field] ||= candidate[field];
         }
     }
     return settings;
@@ -134,9 +134,10 @@ function formatRequestId(timestamp, sequence, serviceId) {
 }
 /** @internal Creates process-local, time-sortable request identifiers. */
 export class RequestIdFactory {
+    serviceId;
+    lastTimestamp = -1;
+    sequence = 0;
     constructor(podName) {
-        this.lastTimestamp = -1;
-        this.sequence = 0;
         this.serviceId = makeServiceId(podName);
     }
     create(timestamp = Date.now()) {
@@ -176,18 +177,23 @@ function responseEndStatus(res) {
 }
 /** @internal Owns collection and policy resolution for one request. */
 export class RequestObserver {
+    req;
+    observed;
+    observability;
+    maximum;
+    fixedStatus;
+    configured = false;
+    systemFinished = false;
+    stopped = false;
+    responseChunks = [];
     constructor(req, requestIdFactory, startTime) {
         this.req = req;
-        this.configured = false;
-        this.systemFinished = false;
-        this.stopped = false;
-        this.responseChunks = [];
         this.observed = {
             requestId: requestIdFactory.create(startTime),
             startTime,
         };
         const context = req.context;
-        context.application ?? (context.application = {});
+        context.application ??= {};
         context.application.observed = this.observed;
     }
     get isConfigured() {
@@ -231,12 +237,11 @@ export class RequestObserver {
         this.policyEnded('system', 'request', res);
     }
     policyEnded(type, name, res) {
-        var _a;
         if (this.stopped || !this.canCollect())
             return;
         const settings = this.effectiveSettings(this.fixedStatus);
         if (settings.trace) {
-            ((_a = this.observed).trace ?? (_a.trace = [])).push({
+            (this.observed.trace ??= []).push({
                 type,
                 name,
                 endTime: Date.now(),
@@ -284,12 +289,10 @@ export class RequestObserver {
         return { ...positive, ...negative };
     }
     requestInfo() {
-        var _a;
-        return (_a = this.observed).requestInfo ?? (_a.requestInfo = {});
+        return this.observed.requestInfo ??= {};
     }
     responseInfo() {
-        var _a;
-        return (_a = this.observed).responseInfo ?? (_a.responseInfo = {});
+        return this.observed.responseInfo ??= {};
     }
     responseHeadersSent(res) {
         if (this.stopped || !this.canCollect())
@@ -312,7 +315,7 @@ export class RequestObserver {
         if (this.stopped || !this.canCollect())
             return;
         const settings = this.effectiveSettings(this.fixedStatus);
-        if (!settings.responseBody || !res.streaming)
+        if (!settings.responseBody || res.streaming)
             return;
         this.responseChunks.push(Buffer.from(data));
     }
@@ -320,7 +323,7 @@ export class RequestObserver {
         if (this.stopped || !this.canCollect())
             return;
         const settings = this.effectiveSettings(this.fixedStatus);
-        if (!settings.responseBody || !res.streaming)
+        if (!settings.responseBody || res.streaming)
             return;
         this.responseInfo().body = Buffer.concat(this.responseChunks).toString();
     }

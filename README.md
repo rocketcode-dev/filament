@@ -430,7 +430,8 @@ Middleware-produced and error-flow responses bypass transformers entirely.
 
 ## Headers
 
-Header names are case-insensitive. Filament presents them with conventional
+Header names are case-insensitive; all other characters are significant.
+Filament preserves separators and presents names with conventional
 HTTP casing, including exceptions such as `ETag`, `TE`,
 `WWW-Authenticate`, `Sec-WebSocket-Key`, and `RateLimit-Remaining`.
 

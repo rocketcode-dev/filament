@@ -39,7 +39,7 @@ app.post('/device_authorization', async (req, res) => {
         userCode,
         clientId: 'television-poetry-app',
         approved: false,
-        expiresAt: Date.now() + 10 * 60000,
+        expiresAt: Date.now() + 10 * 60_000,
     });
     deviceByUserCode.set(userCode, deviceCode);
     await res.json({
