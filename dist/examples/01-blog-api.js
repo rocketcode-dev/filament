@@ -71,7 +71,7 @@ app.get('/posts/:id', {}, async (req, res) => {
 });
 // Editor endpoints
 app.post('/posts', { requiresAuth: true, role: 'editor', rateLimit: 10 }, async (req, res) => {
-    const { title, content } = JSON.parse(req.body?.toString() || '{}');
+    const { title, content } = JSON.parse((await req.body).toString() || '{}');
     const user = req.user;
     const newPost = {
         id: posts.size + 1,
@@ -95,7 +95,7 @@ app.patch('/posts/:id', { requiresAuth: true, role: 'editor' }, async (req, res)
         res.status(403).json({ error: 'Can only edit your own posts' });
         return;
     }
-    const { title, content } = JSON.parse(req.body?.toString() || '{}');
+    const { title, content } = JSON.parse((await req.body).toString() || '{}');
     const updated = { ...post, title, content };
     posts.set(postId, updated);
     res.json({ post: updated });

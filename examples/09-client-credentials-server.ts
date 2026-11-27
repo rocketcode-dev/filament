@@ -45,7 +45,7 @@ app.use(async (req, res) => {
 // Token endpoint: authenticate the service with HTTP Basic, restrict requested
 // scopes to its registration, and issue a token representing the client itself.
 app.post('/token', async (req, res) => {
-  const form = formBody(req);
+  const form = await formBody(req);
   const credentials = basicCredentials(req);
   const registered = credentials ? clients.get(credentials[0]) : undefined;
   const requestedScopes = (form.get('scope') ?? '').split(' ').filter(Boolean);
@@ -63,7 +63,7 @@ app.post('/token', async (req, res) => {
 // middleware enforces `text:analyze`.
 app.post('/api/analyze', { requiredScope: 'text:analyze' }, async (req, res) => {
   const token = req.context.accessToken as AccessToken;
-  const text = String(JSON.parse(req.body?.toString() ?? '{}').text ?? '');
+  const text = String(JSON.parse((await req.body).toString() ?? '{}').text ?? '');
   const words = text.trim() ? text.trim().split(/\s+/) : [];
   await res.json({ words: words.length, characters: text.length, performedBy: token.subject });
 });

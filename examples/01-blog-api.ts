@@ -105,7 +105,7 @@ app.get('/posts/:id', {}, async (req, res) => {
 app.post('/posts',
   { requiresAuth: true, role: 'editor', rateLimit: 10 },
   async (req, res) => {
-    const { title, content } = JSON.parse(req.body?.toString() || '{}');
+    const { title, content } = JSON.parse((await req.body).toString() || '{}');
     const user = (req as any).user;
     
     const newPost = {
@@ -139,7 +139,7 @@ app.patch('/posts/:id',
       return;
     }
     
-    const { title, content } = JSON.parse(req.body?.toString() || '{}');
+    const { title, content } = JSON.parse((await req.body).toString() || '{}');
     const updated = { ...post, title, content };
     posts.set(postId, updated);
 

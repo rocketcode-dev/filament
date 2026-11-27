@@ -14,15 +14,15 @@ interface BooleanObservabilityForStatus<B> {
     search?: B;
     /** Included by default when observability is enabled. */
     statusCode?: B;
-    /** Included by default when observability is enabled. */
+    /** Excluded by default. */
     trace?: B;
     /** Excluded by default. */
     statusText?: B;
-    /** Excluded by default. */
+    /** Included by default when observability is enabled. */
     requestHeaders?: B;
     /** Excluded by default. */
     requestBody?: B;
-    /** Excluded by default. */
+    /** Included by default when observability is enabled. */
     responseHeaders?: B;
     /** Excluded by default. */
     responseBody?: B;
@@ -67,8 +67,12 @@ export interface ObservedTraceEntry {
     mode?: ResponseMode;
 }
 export interface ObservedRequestInfo {
-    /** Originating client IP, preferring Forwarded/X-Forwarded-For/X-Real-IP. */
+    /** Client IP resolved through trusted proxies, otherwise the socket peer. */
     origin?: string;
+    /** Direct socket peer; included and pruned together with origin. */
+    peerAddress?: string;
+    /** Trust describes attribution, not a guarantee of address accuracy. */
+    originSource?: 'socket' | 'untrusted' | 'trusted' | 'invalid';
     method?: HttpMethod;
     path?: string;
     search?: string;
@@ -94,7 +98,25 @@ export interface ObservedInfo {
     responseInfo?: ObservedResponseInfo;
     trace?: ObservedTraceEntry[];
 }
+/** A named permission overrides the fallback for unspecified names. */
+export interface ObservationPermissions<P = 'allow' | 'deny'> {
+    default?: P;
+    permissions?: Record<string, P>;
+}
+/**
+ * Header names are case-insensitive; cookie and query names are case-sensitive.
+ */
+export interface ObservationFilters<P = 'allow' | 'deny'> {
+    headers?: ObservationPermissions<P>;
+    cookies?: ObservationPermissions<P>;
+    /** Query parameter permissions, used for request search only. */
+    search?: ObservationPermissions<P>;
+}
 export interface Observability {
+    /** Exact IP addresses or CIDR ranges; defaults to no trusted proxies. */
+    trustedProxies?: string[];
+    request?: ObservationFilters;
+    response?: ObservationFilters;
     /** Defaults to false. */
     enabled?: boolean;
     /** Uses the documented per-field defaults when omitted. */
@@ -105,6 +127,8 @@ export interface Observability {
     [statusCode: number]: ObservabilityForStatus | undefined;
 }
 export interface NegativeObservability {
+    request?: ObservationFilters<'deny'>;
+    response?: ObservationFilters<'deny'>;
     /** Setting this to false stops all further collection for the request. */
     enabled?: false;
     success?: NegativeObservabilityForStatus;
@@ -154,6 +178,8 @@ export interface FrameworkMeta {
          * Maximum buffered request body size, as bytes or a byte-size string.
          */
         maxRequestSize: number | string;
+        /** Total upload and reader deadline in milliseconds; defaults to 30000. */
+        requestBodyTimeout?: number;
         /**
          * Information about the observability of an endpoint.
          */
@@ -178,7 +204,7 @@ export type InitHeader = Record<string, string | string[]> | [
  * @example
  * ```typescript
  * app.get('/users/:id', {}, async (req, res) => {
- *   console.log(req.params.id, req.query, req.body);
+ *   console.log(req.params.id, req.query, await req.body);
  * });
  * ```
  */
@@ -193,8 +219,10 @@ export interface Request<T extends FrameworkMeta = FrameworkMeta, C extends Cont
     query: Record<string, string | string[]>;
     /** HTTP request headers */
     headers: Headers;
-    /** Parsed request body (for POST, PUT, PATCH requests) */
-    body?: Buffer;
+    /** Shared, eager body read; resolves after all chunk readers complete. */
+    readonly body: Promise<Buffer>;
+    /** Aborted on body failure, early completion, or client disconnect. */
+    readonly signal: AbortSignal;
     /** Endpoint-specific metadata merged with default metadata */
     endpointMeta: Readonly<T>;
     /**
@@ -226,6 +254,13 @@ export interface Request<T extends FrameworkMeta = FrameworkMeta, C extends Cont
  * ```
  */
 export type AsyncRequestHandler<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (req: Request<T, C>, res: Response) => void | Promise<void>;
+/**
+ * An ordered chunk listener. Filament owns consumption and buffering.
+ * Readers run before authentication may complete. Do not mutate chunks,
+ * await req.body, or send successful responses from a reader.
+ * A rejection stops the upload and enters the error flow.
+ */
+export type RequestBodyReader<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (chunk: Buffer, req: Request<T, C>, res: Response) => Promise<void>;
 /**
  * Error handler function type for handling exceptions in request processing.
  * Returning with an open response advances to the next registered error

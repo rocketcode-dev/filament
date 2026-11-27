@@ -1,6 +1,7 @@
 import { suite } from 'node:test';
 import TestBattery from 'test-battery';
 import { createApp, Application, createRouteContext } from '../src/application.js';
+import { defaultObservability } from '../src/observability-defaults.js';
 import { AsyncRequestHandler, FrameworkMeta } from '../src/types.js';
 
 interface TestMeta extends FrameworkMeta {
@@ -526,7 +527,7 @@ suite('Application', () => {
       let capturedBody: any;
 
       app.post('/users', {}, async (req, res) => {
-        capturedBody = JSON.parse(req.body?.toString() || '{}');
+        capturedBody = JSON.parse((await req.body).toString() || '{}');
         res.status(201).json({ created: true, data: capturedBody });
       });
 
@@ -686,7 +687,7 @@ suite('Application', () => {
 
       app.post('/limited', async (req, res) => {
         handlerCalled = true;
-        await res.send(req.body ?? Buffer.alloc(0));
+        await res.send(await req.body);
       });
 
       const resultPromise = app.listen(9894).then(async port => {
@@ -1272,7 +1273,7 @@ suite('Application', () => {
       let capturedBody: any;
 
       rc.post('/users', {}, async (req, res) => {
-        capturedBody = JSON.parse(req.body?.toString() || '{}');
+        capturedBody = JSON.parse((await req.body).toString() || '{}');
         res.status(201).json({ created: true, data: capturedBody });
       });
 
@@ -1457,7 +1458,10 @@ suite('Application', () => {
 
       battery.test('should have correct endpoint meta')
         .value(metaPromise).value({
-          application: { maxRequestSize: 2097152 },
+          application: {
+            maxRequestSize: 2097152,
+            observability: defaultObservability(),
+          },
           requiresAuth: true,
           roles: ['admin'],
         }).deepEqual;
@@ -1486,7 +1490,10 @@ suite('Application', () => {
       battery.test('should override requiresAuth and keep defaults')
         .value(mergePromise)
         .value({
-          application: { maxRequestSize: 2097152 },
+          application: {
+            maxRequestSize: 2097152,
+            observability: defaultObservability(),
+          },
           requiresAuth: true,
           roles: ['user'],
         })

@@ -1,6 +1,7 @@
 import { suite } from 'node:test';
 import TestBattery from 'test-battery';
 import { createApp, Application, createRouteContext } from '../src/application.js';
+import { defaultObservability } from '../src/observability-defaults.js';
 function errorMessage(fn) {
     try {
         fn();
@@ -416,7 +417,7 @@ suite('Application', () => {
             const app = createTestApp({ requiresAuth: false });
             let capturedBody;
             app.post('/users', {}, async (req, res) => {
-                capturedBody = JSON.parse(req.body?.toString() || '{}');
+                capturedBody = JSON.parse((await req.body).toString() || '{}');
                 res.status(201).json({ created: true, data: capturedBody });
             });
             const port = 9880;
@@ -551,7 +552,7 @@ suite('Application', () => {
             let handlerCalled = false;
             app.post('/limited', async (req, res) => {
                 handlerCalled = true;
-                await res.send(req.body ?? Buffer.alloc(0));
+                await res.send(await req.body);
             });
             const resultPromise = app.listen(9894).then(async (port) => {
                 const response = await fetch(`http://localhost:${port}/limited`, {
@@ -1034,7 +1035,7 @@ suite('Application', () => {
             const rc = createRouteContext(app, '/rc');
             let capturedBody;
             rc.post('/users', {}, async (req, res) => {
-                capturedBody = JSON.parse(req.body?.toString() || '{}');
+                capturedBody = JSON.parse((await req.body).toString() || '{}');
                 res.status(201).json({ created: true, data: capturedBody });
             });
             const port = 9880;
@@ -1185,7 +1186,10 @@ suite('Application', () => {
             });
             battery.test('should have correct endpoint meta')
                 .value(metaPromise).value({
-                application: { maxRequestSize: 2097152 },
+                application: {
+                    maxRequestSize: 2097152,
+                    observability: defaultObservability(),
+                },
                 requiresAuth: true,
                 roles: ['admin'],
             }).deepEqual;
@@ -1206,7 +1210,10 @@ suite('Application', () => {
             battery.test('should override requiresAuth and keep defaults')
                 .value(mergePromise)
                 .value({
-                application: { maxRequestSize: 2097152 },
+                application: {
+                    maxRequestSize: 2097152,
+                    observability: defaultObservability(),
+                },
                 requiresAuth: true,
                 roles: ['user'],
             })

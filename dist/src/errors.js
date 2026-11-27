@@ -1,11 +1,12 @@
-/**
- * An HTTP failure detected by Filament before or during route execution.
- */
+import { Headers } from './headers.js';
+/** An HTTP failure with optional response headers. */
 export class HttpError extends Error {
+    headers;
     statusCode;
-    constructor(statusCode, message) {
+    constructor(statusCode, message, headers) {
         super(message);
         this.name = 'HttpError';
+        this.headers = new Headers('response', ...(headers ? [headers] : []));
         this.statusCode = statusCode;
     }
 }

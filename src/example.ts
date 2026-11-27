@@ -84,7 +84,7 @@ app.post('/api/data',
   async (req, res) => {
     res.json({
       message: 'Data received',
-      data: req.body,
+      data: (await req.body).toString(),
       meta: req.endpointMeta,
     });
   }

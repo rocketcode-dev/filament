@@ -52,7 +52,7 @@ app.get('/admin', { requiresAuth: true, logLevel: 'debug', tags: ['admin', 'sens
 app.post('/api/data', { rateLimit: 10, tags: ['api', 'data'] }, async (req, res) => {
     res.json({
         message: 'Data received',
-        data: req.body,
+        data: (await req.body).toString(),
         meta: req.endpointMeta,
     });
 });

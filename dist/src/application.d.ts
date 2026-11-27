@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { FrameworkMeta, ContextMeta, HttpMethod, AsyncRequestHandler, ErrorHandler, Finalizer, ResponseTransformer } from './types.js';
+import { AsyncRequestHandler, ContextMeta, ErrorHandler, Finalizer, FrameworkMeta, HttpMethod, RequestBodyReader, ResponseTransformer } from './types.js';
 /**
  * Main Application class for Filament.
  *
@@ -34,6 +34,7 @@ import { FrameworkMeta, ContextMeta, HttpMethod, AsyncRequestHandler, ErrorHandl
  * ```
  */
 export declare class Application<T extends FrameworkMeta, C extends ContextMeta = ContextMeta> {
+    private bodyReaders;
     private routes;
     private middlewares;
     private errorHandlers;
@@ -61,6 +62,8 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
      * Register middleware
      */
     use(handler: AsyncRequestHandler<T, C>): void;
+    /** Register an asynchronous listener for each incoming body chunk. */
+    onRequestBody(reader: RequestBodyReader<T, C>): void;
     /**
      * Register error handler
      */
@@ -89,11 +92,6 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
      * Execute finalizers
      */
     private executeFinalizers;
-    /**
-     * Buffer a request body without retaining data beyond the configured limit.
-     * The stream is still consumed before a size error enters the error flow.
-     */
-    private readRequestBody;
     /**
      * Handle incoming HTTP request
      */

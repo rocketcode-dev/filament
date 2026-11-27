@@ -32,10 +32,17 @@ const app = createApp<ObservabilityMeta, ObservabilityContext>(
       maxRequestSize: '2MiB',
       observability: {
         enabled: true,
-        // IDs, timing, origin, method, path, search, status, and policy trace
-        // use their defaults. Failures may retain response details, while the
-        // exact 200 policy explicitly removes them.
-        success: { responseHeaders: true },
+        // Local demonstration proxy; production must name its actual proxies.
+        trustedProxies: ['127.0.0.1', '::1'],
+        // Explicitly opt into fields needed by this demonstration.
+        success: {
+          origin: true,
+          method: true,
+          path: true,
+          statusCode: true,
+          trace: true,
+          responseHeaders: true,
+        },
         failure: {
           statusText: true,
           responseHeaders: true,
@@ -90,7 +97,9 @@ app.post('/payments', {
   },
   service: 'payment-service',
 }, async function createPayment(req, res) {
-  const body = JSON.parse(req.body?.toString() || '{}') as { amount?: number };
+  const body = JSON.parse((await req.body).toString() || '{}') as {
+    amount?: number;
+  };
   await res.status(201).json({
     transactionId: Math.random().toString(36).slice(2, 15),
     status: 'success',

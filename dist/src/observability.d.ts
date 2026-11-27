@@ -1,8 +1,5 @@
-import type { IncomingMessage } from 'node:http';
 import type { Response } from './response.js';
-import type { ContextMeta, FrameworkMeta, Observability, ObservedInfo, PolicyType, Request } from './types.js';
-/** @internal Resolves the originating client address recorded for a request. */
-export declare function requestOrigin(req: IncomingMessage): string | undefined;
+import type { ContextMeta, FrameworkMeta, Observability, ObservedInfo, ObservedRequestInfo, PolicyType, Request } from './types.js';
 /** @internal Creates process-local, time-sortable request identifiers. */
 export declare class RequestIdFactory {
     readonly serviceId: string;
@@ -26,7 +23,7 @@ export declare class RequestObserver<T extends FrameworkMeta, C extends ContextM
     private responseChunks;
     constructor(req: Request<T, C>, requestIdFactory: RequestIdFactory, startTime: number);
     get isConfigured(): boolean;
-    configure(observability: Observability | undefined, origin: string | undefined, search: string, res: Response): void;
+    configure(observability: Observability | undefined, origin: Pick<ObservedRequestInfo, 'origin' | 'peerAddress' | 'originSource'>, search: string, res: Response): void;
     captureRequestBody(body: Buffer): void;
     finishSystem(res: Response): void;
     policyEnded(type: PolicyType, name: string | undefined, res: Response): void;
@@ -35,6 +32,8 @@ export declare class RequestObserver<T extends FrameworkMeta, C extends ContextM
     private collectionAllowed;
     private canCollect;
     private effectiveSettings;
+    private filteredSearch;
+    private filteredHeaders;
     private requestInfo;
     private responseInfo;
     private responseHeadersSent;

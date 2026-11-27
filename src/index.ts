@@ -14,10 +14,13 @@ export type {
   ContextMeta,
   HttpMethod,
   Request,
+  RequestBodyReader,
   AsyncRequestHandler,
   ErrorHandler,
   Finalizer,
   ResponseTransformer,
+  ObservationFilters,
+  ObservationPermissions,
   Observability,
   ObservabilityForStatus,
   NegativeObservability,
@@ -35,3 +38,8 @@ export { Response } from './response.js';
 export { Headers } from './headers.js';
 export { HttpError } from './errors.js';
 export { contextGet } from './tools.js';
+
+export {
+  defaultObservationFilters,
+  defaultObservability,
+} from './observability-defaults.js';

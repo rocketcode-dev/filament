@@ -58,7 +58,7 @@ app.get('/authorize', async (req, res) => {
 // Token endpoint: authenticate the confidential client and exchange its
 // single-use authorization code for a scoped bearer token.
 app.post('/token', async (req, res) => {
-    const form = formBody(req);
+    const form = await formBody(req);
     const code = codes.get(form.get('code') ?? '');
     if (form.get('grant_type') !== 'authorization_code' || !code
         || form.get('client_id') !== client.id

@@ -34,17 +34,11 @@ export async function oneTimeServer(method, body, path = '/') {
             const ct = req.headers.get('Content-Type');
             ct && res.headers.set('Content-Type', ct);
             if (ct === 'application/json') {
-                const o = JSON.parse(req.body?.toString() || '');
-                res.json(o);
+                const o = JSON.parse((await req.body).toString() || '');
+                await res.json(o);
             }
             else {
-                // TODO support chunked data
-                if (req.body) {
-                    res.send(req.body);
-                }
-                else {
-                    res.end();
-                }
+                await res.send(await req.body);
             }
         }
         responseDeferred.resolve(res);

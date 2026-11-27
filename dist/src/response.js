@@ -1,5 +1,5 @@
+import EventEmitter from 'node:events';
 import { Headers } from './headers.js';
-import EventEmitter from 'events';
 /**
  * Response implementation for Filament.
  *
@@ -57,6 +57,7 @@ export class Response extends EventEmitter {
     _disconnectPromise;
     _resolveDisconnect;
     /** The shared completion promises for idempotent lifecycle operations. */
+    _pendingBodyClose;
     _endPromise;
     _commitPromise;
     /**
@@ -67,6 +68,9 @@ export class Response extends EventEmitter {
     constructor(serverResponse, context = {}) {
         super();
         this.context = context;
+        context.signal?.addEventListener('abort', () => {
+            this._pendingBodyClose = undefined;
+        }, { once: true });
         this.serverResponse = serverResponse;
         this._disconnectPromise = new Promise(resolve => {
             this._resolveDisconnect = resolve;
@@ -161,7 +165,7 @@ export class Response extends EventEmitter {
         return this._headers;
     }
     get closed() {
-        return !!this._closed;
+        return !!this._closed || !!this._pendingBodyClose;
     }
     get statusCode() {
         return this._statusCode;
@@ -201,6 +205,9 @@ export class Response extends EventEmitter {
      * any effect. Always called after the transformers are complete.
      */
     commit() {
+        if (this._pendingBodyClose) {
+            return this._pendingBodyClose.then(() => this.commit());
+        }
         if (this.disconnected) {
             this._closed = true;
             return this._commitPromise ||= Promise.resolve();
@@ -258,6 +265,13 @@ export class Response extends EventEmitter {
      * Can be called multiple times safely - subsequent calls are ignored.
      */
     end() {
+        if (this.statusCode >= 400)
+            this._pendingBodyClose = undefined;
+        if (this._pendingBodyClose)
+            return this._pendingBodyClose;
+        const barrier = this.context.beforeSend?.();
+        if (barrier)
+            return this.deferBodyClose(barrier, () => this.end());
         if (this._endPromise) {
             return this._endPromise;
         }
@@ -287,6 +301,25 @@ export class Response extends EventEmitter {
         }
         return this._endPromise;
     }
+    /** Close logically now while deferring native writes until validation. */
+    deferBodyClose(barrier, operation) {
+        const pending = barrier.then(() => {
+            if (this._pendingBodyClose !== pending) {
+                throw this.context.signal?.reason ?? new Error('Response canceled');
+            }
+            this._pendingBodyClose = undefined;
+            return operation();
+        }, error => {
+            if (this._pendingBodyClose === pending) {
+                this._pendingBodyClose = undefined;
+            }
+            throw error;
+        });
+        this._pendingBodyClose = pending;
+        // The application also observes body failure and owns the error response.
+        void pending.catch(() => { });
+        return pending;
+    }
     /**
      * Send a JSON response with Content-Type: application/json header.
      * Automatically serializes the data to JSON.
@@ -295,6 +328,8 @@ export class Response extends EventEmitter {
      * @throws Error if response has already been sent
      */
     json(data) {
+        if (this.statusCode >= 400)
+            this._pendingBodyClose = undefined;
         if (this.disconnected) {
             return Promise.resolve();
         }
@@ -343,12 +378,17 @@ export class Response extends EventEmitter {
      * @throws Error if response has already been sent
      */
     send(data) {
+        if (this.statusCode >= 400)
+            this._pendingBodyClose = undefined;
         if (this.disconnected) {
             return Promise.resolve();
         }
         if (this.closed) {
             throw new Error('Cannot send data after the response has been closed');
         }
+        const barrier = this.context.beforeSend?.();
+        if (barrier)
+            return this.deferBodyClose(barrier, () => this.send(data));
         if (typeof data === 'string') {
             data = Buffer.from(data);
         }
@@ -385,6 +425,9 @@ export class Response extends EventEmitter {
      * @throws Error if the response has already been sent
      */
     sendChunk(data) {
+        const barrier = this.context.beforeSend?.();
+        if (barrier)
+            return barrier.then(() => this.sendChunk(data));
         if (this.disconnected) {
             return Promise.resolve();
         }

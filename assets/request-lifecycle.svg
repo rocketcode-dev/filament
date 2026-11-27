@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2820" viewBox="0 0 1600 2820" role="img" aria-labelledby="title description">
   <title id="title">Filament request lifecycle</title>
-  <desc id="description">Flowchart showing Filament request parsing, routing, body buffering, middleware, route handling, streaming and buffered responses, transformers, commits, all caught exception paths, error handlers, finalizers, and the outer server safety net.</desc>
+  <desc id="description">Flowchart showing Filament request parsing, routing, eager body loading with ordered readers alongside middleware, route handling, streaming and buffered responses, transformers, commits, all caught exception paths, error handlers, finalizers, and the outer server safety net.</desc>
 
   <defs>
     <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
@@ -115,8 +115,8 @@
   </g>
   <circle cx="190" cy="841" r="20" fill="#dbeafe"/>
   <text x="190" y="848" text-anchor="middle" class="small" style="fill:#1d4ed8">3</text>
-  <text x="226" y="848" class="node-title">Buffer the request body when supported</text>
-  <text x="190" y="886" class="node-copy">POST / PUT / PATCH only · enforce endpoint maxRequestSize</text>
+  <text x="226" y="848" class="node-title">Start body loading alongside middleware</text>
+  <text x="190" y="886" class="node-copy">Ordered chunk readers · byte limit + deadline · req.body promise</text>
   <rect x="641" y="889" width="133" height="25" rx="12.5" fill="#fee2e2"/>
   <text x="707" y="907" text-anchor="middle" class="tiny" style="fill:#b91c1c">413 too large</text>
 
@@ -129,7 +129,7 @@
   <text x="190" y="1016" text-anchor="middle" class="small" style="fill:#1d4ed8">4</text>
   <text x="226" y="1016" class="node-title">Run global middleware in registration order</text>
   <text x="190" y="1055" class="node-copy">Open response on return → automatically continue</text>
-  <text x="190" y="1085" class="node-copy">Each middleware reads endpointMeta to decide its policy</text>
+  <text x="190" y="1085" class="node-copy">Read endpointMeta · await req.body when needed</text>
 
   <path d="M475 1114 V1152" class="flow"/>
 
@@ -149,7 +149,7 @@
   <circle cx="190" cy="1196" r="20" fill="#dbeafe"/>
   <text x="190" y="1203" text-anchor="middle" class="small" style="fill:#1d4ed8">5</text>
   <text x="226" y="1203" class="node-title">Run the matched route handler</text>
-  <text x="190" y="1241" class="node-copy">A closed route response still follows route post-processing</text>
+  <text x="190" y="1241" class="node-copy">Successful writes wait for body validation</text>
 
   <path d="M400 1268 V1306" class="flow"/>
 
@@ -213,8 +213,8 @@
 
   <path d="M950 864 H1018" class="exception"/>
   <rect x="1018" y="801" width="480" height="126" rx="18" class="error-node"/>
-  <text x="1050" y="846" class="node-title">413 · Payload Too Large</text>
-  <text x="1050" y="883" class="node-copy">Buffered body exceeds endpoint limit</text>
+  <text x="1050" y="846" class="node-title">Body read failure</text>
+  <text x="1050" y="883" class="node-copy">413 size · 408 deadline · reader rejection</text>
   <text x="1460" y="910" text-anchor="end" class="tiny" style="fill:#b91c1c">HttpError</text>
 
   <path d="M950 1090 H1018" class="exception"/>

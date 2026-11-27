@@ -24,6 +24,8 @@ The tests are organized as follows:
 - `tests/tools.test.ts` - Tests for metadata merging and header-name normalization
 - `tests/response.test.ts` - Tests for the Response implementation
 - `tests/application.test.ts` - Integration tests for the Application class
+- `tests/request-body.test.ts` - Eager loading, ordered chunk readers,
+  cancellation, deadlines, early rejection, and response races
 - `tests/examples.test.ts` - Compile and HTTP contract tests for every example
 - `tests/request-isolation.test.ts` - 360 interleaved requests checking for
   crosstalk in routing, middleware, transformers, and exception handlers

@@ -6,7 +6,7 @@ export interface AccessToken {
 }
 export declare function randomToken(bytes?: number): string;
 export declare function sha256Base64Url(value: string): string;
-export declare function formBody(req: Request): URLSearchParams;
+export declare function formBody(req: Request): Promise<URLSearchParams>;
 export declare function header(req: Request, name: string): string | undefined;
 export declare function basicCredentials(req: Request): [string, string] | undefined;
 export declare function sameSecret(actual: string, expected: string): boolean;

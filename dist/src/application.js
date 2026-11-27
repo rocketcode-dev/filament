@@ -1,12 +1,15 @@
 import http from 'node:http';
 import https from 'node:https';
-import { URL } from 'url';
-import { Headers, } from './types.js';
-import { Response } from './response.js';
-import { pathToRegex, matchPath } from './router.js';
+import { URL } from 'node:url';
 import { HttpError } from './errors.js';
+import { defaultObservability } from './observability-defaults.js';
+import { registeredPolicyName, RequestIdFactory, RequestObserver, routePolicyName, } from './observability.js';
+import { RequestBody } from './request-body.js';
+import { requestOrigin } from './request-origin.js';
+import { Response } from './response.js';
+import { matchPath, pathToRegex } from './router.js';
 import { assertJsonLike, deepMerge, normalizeByteSize } from './tools.js';
-import { RequestIdFactory, registeredPolicyName, RequestObserver, requestOrigin, routePolicyName, } from './observability.js';
+import { Headers, } from './types.js';
 /**
  * Main Application class for Filament.
  *
@@ -40,6 +43,7 @@ import { RequestIdFactory, registeredPolicyName, RequestObserver, requestOrigin,
  * ```
  */
 export class Application {
+    bodyReaders = [];
     routes = [];
     middlewares = [];
     errorHandlers = [];
@@ -99,7 +103,26 @@ export class Application {
         assertJsonLike(defaultMeta);
         for (const source of sources)
             assertJsonLike(source);
-        const result = deepMerge(defaultMeta, ...sources);
+        // Normalise permission keys before merging so casing cannot defeat an
+        // explicit override inherited from an earlier metadata layer.
+        const layers = [defaultMeta, ...sources].map(source => {
+            const layer = deepMerge(source);
+            const observability = layer.application?.observability;
+            for (const direction of ['request', 'response']) {
+                const headers = observability?.[direction]?.headers;
+                if (headers?.permissions) {
+                    headers.permissions = Object.fromEntries(Object.entries(headers.permissions).map(([name, permission]) => [name.toLowerCase(), permission]));
+                }
+            }
+            return layer;
+        });
+        const result = deepMerge(layers[0], ...layers.slice(1));
+        const timeout = result.application.requestBodyTimeout;
+        if (timeout !== undefined &&
+            (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2_147_483_647)) {
+            throw new TypeError('requestBodyTimeout must be a positive timer delay');
+        }
+        result.application.observability = defaultObservability(result.application.observability ?? {});
         result.application.maxRequestSize = normalizeByteSize(result.application.maxRequestSize);
         return deepMerge(result, true);
     }
@@ -125,6 +148,10 @@ export class Application {
     use(handler) {
         this.middlewares.push(handler);
     }
+    /** Register an asynchronous listener for each incoming body chunk. */
+    onRequestBody(reader) {
+        this.bodyReaders.push(reader);
+    }
     /**
      * Register error handler
      */
@@ -146,10 +173,13 @@ export class Application {
     /**
      * Execute middleware chain
      */
-    async executeMiddlewareChain(req, res, middlewares, observer) {
+    async executeMiddlewareChain(req, res, middlewares, observer, body) {
         for (const [index, middleware] of middlewares.entries()) {
+            if (res.closed)
+                return false;
             try {
-                await middleware(req, res);
+                req.signal.throwIfAborted();
+                await Promise.race([middleware(req, res), body.failure]);
             }
             finally {
                 observer.policyEnded('middleware', registeredPolicyName(middleware, 'middleware', index), res);
@@ -157,7 +187,7 @@ export class Application {
             if (res.closed)
                 return false;
         }
-        return true;
+        return !res.closed;
     }
     /**
      * Execute error handlers
@@ -180,6 +210,9 @@ export class Application {
                     ? error.message
                     : 'Internal Server Error';
                 res.status(statusCode);
+                if (error instanceof HttpError) {
+                    res.headers.addMany(error.headers.headerPairs.map(pair => [pair[0], pair[1]]));
+                }
                 res.headers.set('Content-Type', 'application/json');
                 res.body = JSON.stringify({ error: message });
                 await res.end();
@@ -251,40 +284,17 @@ export class Application {
         }
     }
     /**
-     * Buffer a request body without retaining data beyond the configured limit.
-     * The stream is still consumed before a size error enters the error flow.
-     */
-    async readRequestBody(nodeReq, maxRequestSize) {
-        const chunks = [];
-        let totalLength = 0;
-        let sizeExceeded = false;
-        for await (const chunk of nodeReq) {
-            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            totalLength += buffer.length;
-            if (totalLength > maxRequestSize) {
-                sizeExceeded = true;
-                chunks.length = 0;
-            }
-            else if (!sizeExceeded) {
-                chunks.push(buffer);
-            }
-        }
-        if (sizeExceeded) {
-            throw new HttpError(413, 'Payload Too Large');
-        }
-        return Buffer.concat(chunks, totalLength);
-    }
-    /**
      * Handle incoming HTTP request
      */
     async handleRequest(nodeReq, nodeRes) {
         const startTime = Date.now();
+        const body = new RequestBody(nodeReq);
+        let handlingError = false;
         const method = (nodeReq.method || 'GET').toUpperCase();
         let path = nodeReq.url?.split('?', 1)[0] || '/';
         const query = Object.create(null);
         let requestTargetError;
         let parsedUrl;
-        const origin = requestOrigin(nodeReq);
         try {
             const url = parsedUrl = new URL(nodeReq.url || '/', `http://${nodeReq.headers.host || 'localhost'}`);
             path = url.pathname;
@@ -317,6 +327,8 @@ export class Application {
         // Create a base request before routing so routing failures can use the
         // standard error and finalizer flow.
         let req = {
+            body: body.body,
+            signal: body.controller.signal,
             method,
             path,
             params: {},
@@ -327,8 +339,47 @@ export class Application {
             _startTime: startTime,
         };
         // Create response object
-        const res = new Response(nodeRes, { hasTransformers: !!this.transformers.length });
+        const res = new Response(nodeRes, {
+            hasTransformers: !!this.transformers.length,
+            signal: req.signal,
+            beforeSend: () => {
+                if (handlingError || res.disconnected)
+                    return;
+                if (res.statusCode >= 400) {
+                    closeUploadConnection();
+                    return;
+                }
+                if (req.signal.aborted) {
+                    return Promise.reject(req.signal.reason);
+                }
+                if (!body.settled)
+                    return body.body;
+            },
+        });
         const observer = new RequestObserver(req, this.requestIdFactory, startTime);
+        const closeUploadConnection = () => {
+            if (nodeReq.complete)
+                return;
+            nodeRes.shouldKeepAlive = false;
+            if (!res.headers.frozen)
+                res.headers.set('Connection', 'close');
+            // Node closes non-keep-alive connections after flushing the response.
+        };
+        res.once('send', () => {
+            if (body.readerContext.getStore())
+                body.readerResponded = true;
+        });
+        res.once('end', () => {
+            if (body.readerContext.getStore()) {
+                body.readerResponded = true;
+                return;
+            }
+            if (!body.settled && !nodeReq.complete) {
+                body.cancel();
+                closeUploadConnection();
+            }
+        });
+        res.onDisconnect(() => body.cancel());
         try {
             if (requestTargetError)
                 throw requestTargetError;
@@ -352,18 +403,16 @@ export class Application {
                 params,
                 endpointMeta: matchedRoute.meta,
             };
-            observer.configure(matchedRoute.meta.application.observability, origin, parsedUrl?.search ?? '', res);
-            // Buffer request bodies for methods supported by the current API.
-            if (['POST', 'PUT', 'PATCH'].includes(method)) {
-                req.body = await this.readRequestBody(nodeReq, matchedRoute.meta.application.maxRequestSize);
-                observer.captureRequestBody(req.body);
-            }
+            observer.configure(matchedRoute.meta.application.observability, requestOrigin(nodeReq, matchedRoute.meta.application.observability?.trustedProxies), parsedUrl?.search ?? '', res);
+            body.start(req, res, this.bodyReaders, matchedRoute.meta.application.maxRequestSize, matchedRoute.meta.application.requestBodyTimeout ?? 30_000, value => observer.captureRequestBody(value));
             observer.finishSystem(res);
             // Execute middleware chain
-            const shouldContinue = await this.executeMiddlewareChain(req, res, this.middlewares, observer);
-            if (shouldContinue) {
+            const shouldContinue = await this.executeMiddlewareChain(req, res, this.middlewares, observer, body);
+            if (shouldContinue && !res.closed) {
                 try {
-                    await matchedRoute.handler(req, res);
+                    req.signal.throwIfAborted();
+                    await Promise.race([matchedRoute.handler(req, res), body.failure]);
+                    await body.body;
                 }
                 finally {
                     observer.policyEnded('route', routePolicyName(matchedRoute.handler, method, matchedRoute.path), res);
@@ -376,12 +425,19 @@ export class Application {
                     await this.executeTransformers(req, res, observer);
                 }
             }
+            // A reader may send an error response before rejecting with its cause.
+            if (body.readerResponded)
+                await body.body;
             // make sure the response is over.
             await res.commit();
         }
         catch (caught) {
+            handlingError = true;
+            const bodyFailed = req.signal.aborted;
+            body.cancel(caught instanceof Error ? caught : new Error(String(caught)));
+            closeUploadConnection();
             if (!observer.isConfigured) {
-                observer.configure(this.defaultMeta.application.observability, origin, parsedUrl?.search ?? '', res);
+                observer.configure(this.defaultMeta.application.observability, requestOrigin(nodeReq, this.defaultMeta.application.observability?.trustedProxies), parsedUrl?.search ?? '', res);
             }
             observer.finishSystem(res);
             const err = caught instanceof URIError
@@ -389,9 +445,15 @@ export class Application {
                 : caught instanceof Error
                     ? caught
                     : new Error(String(caught));
-            await this.executeErrorHandlers(err, req, res, observer);
+            if (!(bodyFailed && res.closed)) {
+                await this.executeErrorHandlers(err, req, res, observer);
+            }
         }
         finally {
+            handlingError = true;
+            if (!body.settled)
+                body.cancel();
+            closeUploadConnection();
             // Finalization starts by closing and committing the response. Finalizers
             // still always run, including when native response completion fails.
             try {

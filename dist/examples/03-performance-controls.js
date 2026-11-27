@@ -96,7 +96,7 @@ app.post('/orders', {
     cache: { enabled: false, ttl: 0 },
     priority: 'high',
 }, async (req, res) => {
-    const order = JSON.parse(req.body?.toString() || '');
+    const order = JSON.parse((await req.body).toString() || '');
     res.status(201).json({
         orderId: Math.random().toString(36).substring(2, 9),
         status: 'processing',

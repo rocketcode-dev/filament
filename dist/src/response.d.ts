@@ -1,6 +1,6 @@
-import { ServerResponse } from 'http';
+import EventEmitter from 'node:events';
+import { ServerResponse } from 'node:http';
 import { Headers } from './headers.js';
-import EventEmitter from 'events';
 interface ResponseEvents {
     send: [data: Buffer, length: number];
     sendChunk: [data: Buffer, length: number];
@@ -12,6 +12,10 @@ interface ResponseEvents {
 }
 export interface ResponseContext {
     hasTransformers?: boolean;
+    /** Request cancellation clears response operations waiting on the body. */
+    signal?: AbortSignal;
+    /** Application-owned barrier before successful response data escapes. */
+    beforeSend?: () => Promise<unknown> | undefined;
 }
 /**
  * Response implementation for Filament.
@@ -70,6 +74,7 @@ export declare class Response extends EventEmitter<ResponseEvents> {
     private _disconnectPromise;
     private _resolveDisconnect;
     /** The shared completion promises for idempotent lifecycle operations. */
+    private _pendingBodyClose?;
     private _endPromise?;
     private _commitPromise?;
     /**
@@ -118,6 +123,8 @@ export declare class Response extends EventEmitter<ResponseEvents> {
      * Can be called multiple times safely - subsequent calls are ignored.
      */
     end(): Promise<void>;
+    /** Close logically now while deferring native writes until validation. */
+    private deferBodyClose;
     /**
      * Send a JSON response with Content-Type: application/json header.
      * Automatically serializes the data to JSON.

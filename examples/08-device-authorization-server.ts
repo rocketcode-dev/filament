@@ -51,7 +51,7 @@ app.use(async (req, res) => {
 // Device authorization endpoint: issue a secret device code for polling and a
 // short user code that can safely be typed on a second device.
 app.post('/device_authorization', async (req, res) => {
-  const form = formBody(req);
+  const form = await formBody(req);
   if (form.get('client_id') !== 'television-poetry-app') {
     await res.status(400).json({ error: 'invalid_client' });
     return;
@@ -77,7 +77,7 @@ app.post('/device_authorization', async (req, res) => {
 // Verification endpoint: simulate the resource owner entering the user code
 // and approving this device grant in a browser on another device.
 app.post('/device/verify', async (req, res) => {
-  const form = formBody(req);
+  const form = await formBody(req);
   const deviceCode = deviceByUserCode.get(form.get('user_code') ?? '');
   const grant = deviceCode ? devices.get(deviceCode) : undefined;
   if (!grant || grant.expiresAt <= Date.now()) {
@@ -91,7 +91,7 @@ app.post('/device/verify', async (req, res) => {
 // Token endpoint: devices poll until approval, then exchange the one-time
 // device code for a bearer token.
 app.post('/token', async (req, res) => {
-  const form = formBody(req);
+  const form = await formBody(req);
   const deviceCode = form.get('device_code') ?? '';
   const grant = devices.get(deviceCode);
   if (form.get('grant_type') !== 'urn:ietf:params:oauth:grant-type:device_code'
@@ -112,7 +112,7 @@ app.post('/token', async (req, res) => {
 // Protected resource: save a note after middleware enforces `notes:write`.
 app.post('/api/notes', { requiredScope: 'notes:write' }, async (req, res) => {
   const token = req.context.accessToken as AccessToken;
-  const text = JSON.parse(req.body?.toString() ?? '{}').text;
+  const text = JSON.parse((await req.body).toString() ?? '{}').text;
   await res.status(201).json({ saved: true, text, owner: token.subject });
 });
 

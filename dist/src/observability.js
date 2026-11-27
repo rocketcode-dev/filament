@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { STATUS_CODES } from 'node:http';
-import { isIP } from 'node:net';
+import { defaultObservability } from './observability-defaults.js';
 const observationFields = [
     'origin',
     'method',
@@ -14,71 +14,51 @@ const observationFields = [
     'responseHeaders',
     'responseBody',
 ];
+function permits(name, policy, headers, restricted = false) {
+    const permissions = Object.create(null);
+    for (const [key, value] of Object.entries(policy?.permissions ?? {})) {
+        permissions[headers ? key.toLowerCase() : key] = value;
+    }
+    const permission = Object.hasOwn(permissions, name)
+        ? permissions[name]
+        : policy?.default ?? (restricted ? 'allow' : 'deny');
+    return permission === 'allow';
+}
+function filterHeaders(source, policy, restriction) {
+    const result = {};
+    for (const [name, value] of Object.entries(source)) {
+        const lower = name.toLowerCase();
+        const cookie = lower === 'cookie' || lower === 'set-cookie';
+        if (cookie) {
+            // Cookie permissions are independent of the enclosing header permission.
+            const allowed = (entry) => {
+                const pair = entry.trim();
+                const equals = pair.indexOf('=');
+                if (equals <= 0)
+                    return false;
+                const cookieName = pair.slice(0, equals).trim();
+                return permits(cookieName, policy?.cookies, false) &&
+                    permits(cookieName, restriction?.cookies, false, true);
+            };
+            const values = headerStrings(value);
+            const filtered = lower === 'cookie'
+                ? values.flatMap(entry => entry.split(';')).filter(allowed)
+                    .map(entry => entry.trim()).join('; ')
+                : values.filter(entry => allowed(entry.split(';', 1)[0]));
+            if (filtered.length)
+                result[name] = filtered;
+        }
+        else if (permits(lower, policy?.headers, true) &&
+            permits(lower, restriction?.headers, true, true)) {
+            result[name] = Array.isArray(value) ? [...value] : value;
+        }
+    }
+    return result;
+}
 function headerStrings(value) {
     return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
-function normalizeAddress(value) {
-    let address = value.trim();
-    if (address.startsWith('"') && address.endsWith('"')) {
-        address = address.slice(1, -1).replace(/\\(.)/g, '$1');
-    }
-    if (!address || address.toLowerCase() === 'unknown' || address[0] === '_') {
-        return undefined;
-    }
-    const bracketed = address.match(/^\[([^\]]+)](?::\d+)?$/);
-    if (bracketed)
-        address = bracketed[1];
-    const mappedIpv4 = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
-    if (mappedIpv4 && isIP(mappedIpv4))
-        return mappedIpv4;
-    if (isIP(address))
-        return address;
-    const ipv4WithPort = address.match(/^(\d+\.\d+\.\d+\.\d+):\d+$/)?.[1];
-    return ipv4WithPort && isIP(ipv4WithPort) ? ipv4WithPort : undefined;
-}
-function forwardedOrigin(value) {
-    for (const header of headerStrings(value)) {
-        for (const element of header.split(',')) {
-            for (const directive of element.split(';')) {
-                const match = directive.match(/^\s*for\s*=\s*(.+?)\s*$/i);
-                const address = match && normalizeAddress(match[1]);
-                if (address)
-                    return address;
-            }
-        }
-    }
-    return undefined;
-}
-function commaSeparatedOrigin(value) {
-    for (const header of headerStrings(value)) {
-        for (const entry of header.split(',')) {
-            const address = normalizeAddress(entry);
-            if (address)
-                return address;
-        }
-    }
-    return undefined;
-}
-/** @internal Resolves the originating client address recorded for a request. */
-export function requestOrigin(req) {
-    return forwardedOrigin(req.headers.forwarded)
-        ?? commaSeparatedOrigin(req.headers['x-forwarded-for'])
-        ?? commaSeparatedOrigin(req.headers['x-real-ip'])
-        ?? normalizeAddress(req.socket.remoteAddress ?? '');
-}
-const defaultSettings = {
-    origin: true,
-    method: true,
-    path: true,
-    search: true,
-    statusCode: true,
-    trace: true,
-    statusText: false,
-    requestHeaders: false,
-    requestBody: false,
-    responseHeaders: false,
-    responseBody: false,
-};
+const defaultSettings = defaultObservability().success;
 function mergeSettings(base, override) {
     return { ...base, ...override };
 }
@@ -203,22 +183,22 @@ export class RequestObserver {
         if (this.configured)
             return;
         this.configured = true;
-        this.observability = observability;
+        this.observability = defaultObservability(observability ?? {});
         if (!observability?.enabled || !this.collectionAllowed())
             return;
         this.maximum = maximumSettings(observability);
         const settings = this.effectiveSettings();
-        if (settings.origin && origin !== undefined) {
-            this.requestInfo().origin = origin;
-        }
+        if (settings.origin)
+            Object.assign(this.requestInfo(), origin);
         if (settings.method)
             this.requestInfo().method = this.req.method;
         if (settings.path)
             this.requestInfo().path = this.req.path;
-        if (settings.search)
-            this.requestInfo().search = search;
+        if (settings.search) {
+            this.requestInfo().search = this.filteredSearch(search);
+        }
         if (settings.requestHeaders) {
-            this.requestInfo().headers = this.req.headers.headers;
+            this.requestInfo().headers = this.filteredHeaders(this.req.headers.headers, 'request');
         }
         res.on('headers', () => this.responseHeadersSent(res));
         res.on('send', data => this.responseData(data, res));
@@ -288,6 +268,24 @@ export class RequestObserver {
             : negativeSettings(this.req.context.application?.observability, statusCode);
         return { ...positive, ...negative };
     }
+    filteredSearch(search) {
+        if (!search)
+            return '';
+        const policy = this.observability?.request?.search;
+        const restriction = this.req.context.application?.observability
+            ?.request?.search;
+        // Decode names for permission checks, retaining the original wire format
+        // and every allowed occurrence, including repeated and empty values.
+        const entries = search.replace(/^\?/, '').split('&').filter(entry => {
+            const name = new URLSearchParams(entry).keys().next().value;
+            return name !== undefined && permits(name, policy, false) &&
+                permits(name, restriction, false, true);
+        });
+        return entries.length ? `?${entries.join('&')}` : '';
+    }
+    filteredHeaders(source, direction) {
+        return filterHeaders(source, this.observability?.[direction], this.req.context.application?.observability?.[direction]);
+    }
     requestInfo() {
         return this.observed.requestInfo ??= {};
     }
@@ -304,8 +302,9 @@ export class RequestObserver {
             info.statusCode = res.statusCode;
         if (settings.statusText)
             info.statusText = STATUS_CODES[res.statusCode] ?? '';
-        if (settings.responseHeaders)
-            info.headers = res.headers.headers;
+        if (settings.responseHeaders) {
+            info.headers = this.filteredHeaders(res.headers.headers, 'response');
+        }
         if (settings.responseBody && !res.streaming) {
             info.body = res.body?.toString() ?? '';
         }
@@ -330,16 +329,25 @@ export class RequestObserver {
     prune(settings) {
         const request = this.observed.requestInfo;
         if (request) {
-            if (!settings.origin)
+            if (!settings.origin) {
                 delete request.origin;
+                delete request.peerAddress;
+                delete request.originSource;
+            }
             if (!settings.method)
                 delete request.method;
             if (!settings.path)
                 delete request.path;
             if (!settings.search)
                 delete request.search;
+            else if (request.search) {
+                request.search = this.filteredSearch(request.search);
+            }
             if (!settings.requestHeaders)
                 delete request.headers;
+            else if (request.headers) {
+                request.headers = this.filteredHeaders(request.headers, 'request');
+            }
             if (!settings.requestBody)
                 delete request.body;
             if (!Object.keys(request).length)
@@ -353,6 +361,9 @@ export class RequestObserver {
                 delete response.statusText;
             if (!settings.responseHeaders)
                 delete response.headers;
+            else if (response.headers) {
+                response.headers = this.filteredHeaders(response.headers, 'response');
+            }
             if (!settings.responseBody)
                 delete response.body;
             if (!Object.keys(response).length)

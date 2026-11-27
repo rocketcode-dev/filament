@@ -76,7 +76,7 @@ app.get('/authorize', async (req, res) => {
 // Token endpoint: hash the presented verifier and compare it with the stored
 // challenge, proving that the same public client started the flow.
 app.post('/token', async (req, res) => {
-  const form = formBody(req);
+  const form = await formBody(req);
   const rawCode = form.get('code') ?? '';
   const code = codes.get(rawCode);
   const verifier = form.get('code_verifier') ?? '';
@@ -95,7 +95,7 @@ app.post('/token', async (req, res) => {
 // `reading-list:write` scope.
 app.post('/api/reading-list', { requiredScope: 'reading-list:write' }, async (req, res) => {
   const token = req.context.accessToken as AccessToken;
-  const title = JSON.parse(req.body?.toString() ?? '{}').title;
+  const title = JSON.parse((await req.body).toString() ?? '{}').title;
   await res.status(201).json({ added: title, owner: token.subject, position: 1 });
 });
 
