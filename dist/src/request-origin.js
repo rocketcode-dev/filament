@@ -1,5 +1,7 @@
 import { BlockList, isIP } from 'node:net';
-/** @internal Validates exact IP addresses and IPv4/IPv6 CIDR ranges. */
+/**
+ * @internal Validates exact IP addresses and IPv4/IPv6 CIDR ranges.
+ */
 export function trustedProxyList(proxies) {
     const list = new BlockList();
     for (const proxy of proxies) {
@@ -37,7 +39,9 @@ function normalizeAddress(value) {
     const withPort = address.match(/^(\d+\.\d+\.\d+\.\d+):\d+$/)?.[1];
     return withPort && isIP(withPort) ? withPort : undefined;
 }
-/** @internal Resolves the socket origin through explicitly trusted hops. */
+/**
+ * @internal Resolves the socket origin through explicitly trusted hops.
+ */
 export function requestOrigin(req, proxies = []) {
     const peerAddress = normalizeAddress(req.socket.remoteAddress ?? '');
     const result = {

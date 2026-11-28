@@ -70,10 +70,10 @@ export async function oneTimeServer(
         ct && res.headers.set('Content-Type', ct);
 
         if (ct === 'application/json') {
-          const o = JSON.parse((await req.body).toString() || '');
+          const o = JSON.parse((await req.body)!.toString() || '');
           await res.json(o);
         } else {
-          await res.send(await req.body);
+          await res.send((await req.body)!);
         }
       }
 

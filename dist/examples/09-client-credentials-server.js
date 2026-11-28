@@ -1,3 +1,10 @@
+/**
+ * Client credentials server: issue scoped tokens to a confidential service.
+ * The token endpoint checks HTTP Basic credentials and allowed scopes; endpoint
+ * metadata makes bearer middleware protect the text-analysis operation.
+ * Run the matching 09 client against the printed URL. The client registry and
+ * token store are in-memory fixtures for following the flow.
+ */
 import { parseArgs } from 'node:util';
 import { createApp } from '../src/index.js';
 import { activeToken, basicCredentials, formBody, issueToken, sameSecret, } from './lib/oauth.js';
@@ -50,7 +57,11 @@ app.post('/token', async (req, res) => {
 // middleware enforces `text:analyze`.
 app.post('/api/analyze', { requiredScope: 'text:analyze' }, async (req, res) => {
     const token = req.context.accessToken;
-    const text = String(JSON.parse((await req.body).toString() ?? '{}').text ?? '');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    const text = String(JSON.parse(requestBody.toString() ?? '{}').text ?? '');
     const words = text.trim() ? text.trim().split(/\s+/) : [];
     await res.json({ words: words.length, characters: text.length, performedBy: token.subject });
 });

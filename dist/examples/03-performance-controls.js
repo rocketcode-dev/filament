@@ -1,3 +1,9 @@
+/**
+ * Performance controls: endpoint metadata selects rate limits and caching.
+ * Follow the middleware from per-client counters to cached responses, then see
+ * how route overrides choose limits, cache lifetimes, and priority. In-memory
+ * state and simulated controls keep this a policy demonstration.
+ */
 import { createApp } from '../src/index.js';
 import { parseArgs } from 'node:util';
 const { port: portOption, silent = false } = parseArgs({
@@ -92,7 +98,11 @@ app.post('/orders', {
     cache: { enabled: false, ttl: 0 },
     priority: 'high',
 }, async (req, res) => {
-    const order = JSON.parse((await req.body).toString() || '');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    const order = JSON.parse(requestBody.toString() || '');
     res.status(201).json({
         orderId: Math.random().toString(36).substring(2, 9),
         status: 'processing',

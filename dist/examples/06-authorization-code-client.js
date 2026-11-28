@@ -1,3 +1,9 @@
+/**
+ * Authorization code client: exercise the matching 06 server from a terminal.
+ * Send a state-bound authorization request, inspect the simulated browser
+ * redirect, exchange the code with a client secret, and call the protected API.
+ * Run the server first and pass its address with --base-url.
+ */
 import { randomBytes } from 'node:crypto';
 import { bearer, clientBaseUrl, jsonResponse, postForm } from './lib/oauth-client.js';
 const baseUrl = clientBaseUrl();

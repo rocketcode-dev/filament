@@ -1,3 +1,9 @@
+/**
+ * Blog API: typed endpoint metadata drives authentication and role checks.
+ * Read the public and protected CRUD routes to see partial route metadata merged
+ * with defaults, path parameters, JSON responses, and early middleware rejection.
+ * Users and posts live in memory so the policy flow stays easy to follow.
+ */
 import { createApp, HttpError } from '../src/index.js';
 import { parseArgs } from 'node:util';
 const { port: portOption, silent = false } = parseArgs({
@@ -67,7 +73,11 @@ app.get('/posts/:id', {}, async (req, res) => {
 });
 // Editor endpoints
 app.post('/posts', { requiresAuth: true, role: 'editor', rateLimit: 10 }, async (req, res) => {
-    const { title, content } = JSON.parse((await req.body).toString() || '{}');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    const { title, content } = JSON.parse(requestBody.toString() || '{}');
     const user = req.user;
     const newPost = {
         id: posts.size + 1,
@@ -91,7 +101,11 @@ app.patch('/posts/:id', { requiresAuth: true, role: 'editor' }, async (req, res)
         res.status(403).json({ error: 'Can only edit your own posts' });
         return;
     }
-    const { title, content } = JSON.parse((await req.body).toString() || '{}');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    const { title, content } = JSON.parse(requestBody.toString() || '{}');
     const updated = { ...post, title, content };
     posts.set(postId, updated);
     res.json({ post: updated });

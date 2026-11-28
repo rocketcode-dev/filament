@@ -10,6 +10,30 @@ export interface PathMatch {
 }
 
 const parameterPattern = /:([A-Za-z_][A-Za-z0-9_]*)(\*)?/g;
+const reservedParameterNames = new Set([
+  ...Object.getOwnPropertyNames(Object.prototype),
+  'prototype',
+]);
+
+/** Parse a target without silently normalising the path used for routing. */
+export function parseRequestTarget(target: string): URL {
+  let path: string;
+  if (target.startsWith('/') && !target.startsWith('//')) {
+    path = target.split('?', 1)[0];
+  } else {
+    const absolute = target.match(
+      /^https?:\/\/[^/?#]+(\/[^?#]*)?(?:\?[^#]*)?$/,
+    );
+    if (!absolute) throw new TypeError('Invalid request target');
+    path = absolute[1] || '/';
+  }
+  if (/[\\#\s]/.test(target)) throw new TypeError('Invalid request target');
+  const url = new URL(target, 'http://localhost');
+  if (url.pathname !== path) {
+    throw new TypeError('Request target requires path normalisation');
+  }
+  return url;
+}
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -23,6 +47,7 @@ function escapeRegex(value: string): string {
  * 
  * A final `:name*` parameter captures a non-empty remainder, including slashes.
  * It must occupy the entire final path segment.
+ * Each segment permits one parameter; prototype-related names are reserved.
  *
  * @param path - Path pattern with named parameters such as ':id' or ':path*'
  * @returns Object with compiled regex pattern and extracted parameter names
@@ -48,6 +73,13 @@ export function pathToRegex(path: string): {
   let lastIndex = 0;
 
   for (const match of path.matchAll(parameterPattern)) {
+    if (reservedParameterNames.has(match[1])) {
+      throw new TypeError(`Reserved route parameter name: ${match[1]}`);
+    }
+    if (paramNames.length &&
+        !path.slice(lastIndex, match.index).includes('/')) {
+      throw new TypeError('Route segments must contain at most one parameter');
+    }
     const catchAll = match[2] === '*';
     const endIndex = match.index! + match[0].length;
     if (catchAll && (

@@ -451,7 +451,7 @@ suite('Observability', () => {
     app.use(async function observePolicyBoundary() {});
 
     app.post('/created', { label: 'created' }, async function createWidget(req, res) {
-      await res.status(201).json({ received: (await req.body).toString() });
+      await res.status(201).json({ received: (await req.body)!.toString() });
     });
 
     app.get('/failure', { label: 'failure' }, async function failRequest() {

@@ -13,6 +13,7 @@ import { AsyncRequestHandler, ContextMeta, ErrorHandler, Finalizer, FrameworkMet
  *
  * @example
  * ```typescript
+ * // Connect typed route metadata to authentication middleware and start HTTP.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  * }
@@ -44,7 +45,12 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
     private defaultMeta;
     private defaultContext;
     private server?;
+    private serverReady;
     private requestIdFactory?;
+    private activeResponses;
+    private closing?;
+    private requests;
+    private sockets;
     constructor(defaultMeta: T, defaultContext: C);
     /**
      * Register a route. Supports multiple paths, metadata, and a single handler.
@@ -63,9 +69,13 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
      * Register middleware
      */
     use(handler: Middleware<T, C>): void;
-    /** Register an asynchronous listener for each incoming body chunk. */
+    /**
+     * Register an asynchronous listener for each incoming body chunk.
+     */
     onRequestBody(reader: RequestBodyReader<T, C>): void;
-    /** Register an asynchronous listener after all incoming body chunks. */
+    /**
+     * Register an asynchronous listener after all incoming body chunks.
+     */
     onRequestBodyEnd(handler: RequestBodyEndHandler<T, C>): void;
     /**
      * Register error handler
@@ -83,7 +93,9 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
      * Execute middleware chain
      */
     private executeMiddlewareChain;
-    /** Apply instructions only after the coordinator accepts their owner. */
+    /**
+     * Apply instructions only after the coordinator accepts their owner.
+     */
     private applyResponse;
     /**
      * Execute error handlers
@@ -102,8 +114,25 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
      */
     private handleRequest;
     /**
-     * Start the server. Returns a promise that resolves with the port number of
-     * the new server
+     * Start an HTTP or HTTPS server and resolve with its bound port.
+     *
+     * Pass a port alone for HTTP, or pass the protocol followed by an optional
+     * bind address and a port. Without an address, Node binds to the unspecified
+     * address (:: when IPv6 is available, otherwise 0.0.0.0). Port 0 asks the OS
+     * to choose an available port; the resolved value reports that actual port.
+     *
+     * Options are forwarded to Node's http.createServer or https.createServer.
+     * HTTPS callers supply TLS credentials through those options. Startup errors,
+     * including an occupied port or insufficient permissions, reject the promise.
+     * Use close() to stop accepting connections when finished.
+     *
+     * @example
+     * // Bind a local HTTP server to an available port for a test or local client.
+     * const port = await app.listen('http', '127.0.0.1', 0);
+     *
+     * @example
+     * // Serve HTTPS using PEM credentials loaded by the caller.
+     * await app.listen('https', 443, { key, cert });
      */
     listen(// assumes http on all IP addresses
     port: number, options?: http.ServerOptions): Promise<number>;
@@ -132,6 +161,7 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
  *
  * @example
  * ```typescript
+ * // Supply complete policy defaults when creating a typed application.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  *   rateLimit: number;

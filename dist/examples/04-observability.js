@@ -1,3 +1,9 @@
+/**
+ * Observability: collect request facts and policy timings for finalizers.
+ * Enable fields explicitly, filter sensitive values, and use request context to
+ * suppress collection. A finalizer retains a small in-memory history that the
+ * diagnostic routes summarise; Filament leaves the export destination to you.
+ */
 import { createApp, } from '../src/index.js';
 import { parseArgs } from 'node:util';
 const { port: portOption, silent = false } = parseArgs({
@@ -70,7 +76,11 @@ app.post('/payments', {
     },
     service: 'payment-service',
 }, async function createPayment(req, res) {
-    const body = JSON.parse((await req.body).toString() || '{}');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    const body = JSON.parse(requestBody.toString() || '{}');
     await res.status(201).json({
         transactionId: Math.random().toString(36).slice(2, 15),
         status: 'success',

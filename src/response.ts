@@ -2,6 +2,7 @@ import EventEmitter from 'node:events';
 import { ServerResponse } from 'node:http';
 
 import { Headers } from './headers.js';
+import { serializeJsonResponse } from './tools.js';
 
 interface ResponseEvents {
   send: [data: Buffer, length: number],
@@ -19,6 +20,8 @@ interface ResponseEvents {
 
 export interface ResponseContext {
   hasTransformers?: boolean,
+  /** Discard HEAD content, preserving representation headers. */
+  omitBody?: boolean,
   /**
    * Request cancellation clears response operations waiting on the body.
    */
@@ -207,6 +210,13 @@ export class Response extends EventEmitter<ResponseEvents> {
     return this._disconnected;
   }
 
+  /** Abort incomplete delivery so clients can detect a failed response. */
+  destroy(): void {
+    if (this.committed || this.disconnected) return;
+    this.markDisconnected();
+    this.serverResponse.destroy();
+  }
+
   /**
    * Run a callback once if the client disconnects before the response finishes.
    * If the disconnect already happened, the callback runs immediately.
@@ -299,7 +309,7 @@ export class Response extends EventEmitter<ResponseEvents> {
         }
         resolve();
       };
-      if (b === null) {
+      if (b === null || this.context.omitBody) {
         this.serverResponse.end(finish);
       } else {
         this.serverResponse.write(b, (err) => {
@@ -400,7 +410,7 @@ export class Response extends EventEmitter<ResponseEvents> {
       throw new Error('Cannot send json after the response has been closed');
     }
     this.headers.set('Content-Type', 'application/json');
-    return this.send(data === undefined ? 'undefined' : JSON.stringify(data));
+    return this.send(serializeJsonResponse(data));
   }
 
   private lockStreamingMode(enabled?: boolean) {
@@ -464,6 +474,7 @@ export class Response extends EventEmitter<ResponseEvents> {
     this._closed = 'pending';
     this.emit('send', data, byteLength);
     if (this.streaming) {
+      if (this.context.omitBody) return this.end();
       const nativeWrite = new Promise<void>((resolve, reject) => {
         this.serverResponse.write(data, err => {
           if (err) {
@@ -500,13 +511,17 @@ export class Response extends EventEmitter<ResponseEvents> {
       this._chunked = true;
       this.emit('sendChunk', data, data.byteLength)
       if (this.streaming) {
-        this.serverResponse.write(data, (error) => {
-          if (error) {
-            reject(error);
-          } else {
-            resolve();
-          }
-        });
+        if (this.context.omitBody) {
+          resolve();
+        } else {
+          this.serverResponse.write(data, (error) => {
+            if (error) {
+              reject(error);
+            } else {
+              resolve();
+            }
+          });
+        }
       } else {
         (this._body ||= []).push(data);
         resolve();

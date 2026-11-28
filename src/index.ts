@@ -18,6 +18,7 @@ export type {
   ResponseHeaders,
   Request,
   RequestBodyReader,
+  RequestBodyMode,
   RequestBodyEndHandler,
   AsyncRequestHandler,
   ErrorHandler,

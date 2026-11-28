@@ -1,5 +1,6 @@
 import EventEmitter from 'node:events';
 import { Headers } from './headers.js';
+import { serializeJsonResponse } from './tools.js';
 /**
  * Response implementation for Filament.
  *
@@ -9,6 +10,7 @@ import { Headers } from './headers.js';
  *
  * @example
  * ```typescript
+ * // Set response metadata, then serialise and send a JSON result.
  * res.status(200)
  *   .headers.set('Content-Type', 'application/json');
  * await res.json({ success: true });
@@ -51,12 +53,18 @@ export class Response extends EventEmitter {
      * possible for anything. Stops transforms.
      */
     _committed = false;
-    /** Set when the native response closes before it finishes. */
+    /**
+     * Set when the native response closes before it finishes.
+     */
     _disconnected = false;
-    /** Lets pending native operations settle promptly after a disconnect. */
+    /**
+     * Lets pending native operations settle promptly after a disconnect.
+     */
     _disconnectPromise;
     _resolveDisconnect;
-    /** The shared completion promises for idempotent lifecycle operations. */
+    /**
+     * The shared completion promises for idempotent lifecycle operations.
+     */
     _pendingBodyClose;
     _endPromise;
     _commitPromise;
@@ -144,9 +152,18 @@ export class Response extends EventEmitter {
     get committed() {
         return this._committed;
     }
-    /** Whether the client disconnected before the response finished. */
+    /**
+     * Whether the client disconnected before the response finished.
+     */
     get disconnected() {
         return this._disconnected;
+    }
+    /** Abort incomplete delivery so clients can detect a failed response. */
+    destroy() {
+        if (this.committed || this.disconnected)
+            return;
+        this.markDisconnected();
+        this.serverResponse.destroy();
     }
     /**
      * Run a callback once if the client disconnects before the response finishes.
@@ -236,7 +253,7 @@ export class Response extends EventEmitter {
                 }
                 resolve();
             };
-            if (b === null) {
+            if (b === null || this.context.omitBody) {
                 this.serverResponse.end(finish);
             }
             else {
@@ -301,7 +318,9 @@ export class Response extends EventEmitter {
         }
         return this._endPromise;
     }
-    /** Close logically now while deferring native writes until validation. */
+    /**
+     * Close logically now while deferring native writes until validation.
+     */
     deferBodyClose(barrier, operation) {
         const pending = barrier.then(() => {
             if (this._pendingBodyClose !== pending) {
@@ -337,7 +356,7 @@ export class Response extends EventEmitter {
             throw new Error('Cannot send json after the response has been closed');
         }
         this.headers.set('Content-Type', 'application/json');
-        return this.send(data === undefined ? 'undefined' : JSON.stringify(data));
+        return this.send(serializeJsonResponse(data));
     }
     lockStreamingMode(enabled) {
         if (this._streamingModeLocked) {
@@ -402,6 +421,8 @@ export class Response extends EventEmitter {
         this._closed = 'pending';
         this.emit('send', data, byteLength);
         if (this.streaming) {
+            if (this.context.omitBody)
+                return this.end();
             const nativeWrite = new Promise((resolve, reject) => {
                 this.serverResponse.write(data, err => {
                     if (err) {
@@ -439,14 +460,19 @@ export class Response extends EventEmitter {
             this._chunked = true;
             this.emit('sendChunk', data, data.byteLength);
             if (this.streaming) {
-                this.serverResponse.write(data, (error) => {
-                    if (error) {
-                        reject(error);
-                    }
-                    else {
-                        resolve();
-                    }
-                });
+                if (this.context.omitBody) {
+                    resolve();
+                }
+                else {
+                    this.serverResponse.write(data, (error) => {
+                        if (error) {
+                            reject(error);
+                        }
+                        else {
+                            resolve();
+                        }
+                    });
+                }
             }
             else {
                 (this._body ||= []).push(data);

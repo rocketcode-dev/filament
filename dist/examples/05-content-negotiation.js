@@ -1,3 +1,9 @@
+/**
+ * Content negotiation: endpoint metadata controls response representations.
+ * Middleware chooses a supported format, handlers produce JSON, and transformers
+ * render JSON, XML, CSV, or HTML with optional metadata and pretty printing.
+ * The compression step simulates headers and sizes; it does not compress bytes.
+ */
 import { createApp } from '../src/index.js';
 import { parseArgs } from 'node:util';
 const { port: portOption, silent = false } = parseArgs({

@@ -1,3 +1,13 @@
+/**
+ * Collect request facts and policy timings under application observability
+ * settings, then apply request-local restrictions before finalizers run.
+ *
+ * Collection considers all configured outcomes until the response status is
+ * known. Header, cookie, and query permissions filter captured values; final
+ * status settings prune fields before consumers see the completed observation.
+ * RequestObserver owns this lifecycle, while RequestIdFactory supplies IDs.
+ * Finalizers choose where observations go; this module performs no export.
+ */
 import { randomInt } from 'node:crypto';
 import { STATUS_CODES } from 'node:http';
 import { defaultObservability } from './observability-defaults.js';
@@ -76,10 +86,8 @@ function maximumSettings(observability) {
         result[field] = false;
         return result;
     }, {});
-    const candidates = [
-        statusSettings(observability, 200),
-        statusSettings(observability, 500),
-    ];
+    const success = mergeSettings(defaultSettings, observability.success);
+    const candidates = [success, mergeSettings(success, observability.failure)];
     for (const key of Object.keys(observability)) {
         if (/^\d+$/.test(key)) {
             candidates.push(statusSettings(observability, Number(key)));
@@ -112,7 +120,9 @@ function formatRequestId(timestamp, sequence, serviceId) {
     const milliseconds = iso.slice(20, 23);
     return `${date}-${time}-${milliseconds}${sequence}-${serviceId}`;
 }
-/** @internal Creates process-local, time-sortable request identifiers. */
+/**
+ * @internal Creates process-local, time-sortable request identifiers.
+ */
 export class RequestIdFactory {
     serviceId;
     lastTimestamp = -1;
@@ -155,7 +165,9 @@ function responseEndStatus(res) {
         return 'headers';
     return 'open';
 }
-/** @internal Owns collection and policy resolution for one request. */
+/**
+ * @internal Owns collection and policy resolution for one request.
+ */
 export class RequestObserver {
     req;
     observed;
@@ -234,7 +246,9 @@ export class RequestObserver {
         if (res.committed)
             this.stopped = true;
     }
-    /** Resolve the final policy and prune before application finalizers consume. */
+    /**
+     * Resolve the final policy and prune before application finalizers consume.
+     */
     prepareForFinalizers(res) {
         if (!this.observability?.enabled || !this.collectionAllowed()) {
             this.removeCollectedDetails();
@@ -306,11 +320,13 @@ export class RequestObserver {
             info.headers = this.filteredHeaders(res.headers.headers, 'response');
         }
         if (settings.responseBody && !res.streaming) {
-            info.body = res.body?.toString() ?? '';
+            info.body = this.req.method === 'HEAD' ? '' : res.body?.toString() ?? '';
         }
         this.prune(settings);
     }
     responseData(data, res) {
+        if (this.req.method === 'HEAD')
+            return;
         if (this.stopped || !this.canCollect())
             return;
         const settings = this.effectiveSettings(this.fixedStatus);

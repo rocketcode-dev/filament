@@ -1,3 +1,9 @@
+/**
+ * Shared server helpers for the OAuth examples.
+ * Keep form parsing, credential checks, token generation, and bearer validation
+ * in one place so each server can focus on its grant flow. Tokens are opaque,
+ * scoped, expiring entries in the caller's in-memory store.
+ */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 // Generate URL-safe cryptographic material for codes and opaque access tokens.
 export function randomToken(bytes = 24) {
@@ -9,7 +15,11 @@ export function sha256Base64Url(value) {
 }
 // OAuth token endpoints conventionally consume URL-encoded form bodies.
 export async function formBody(req) {
-    return new URLSearchParams((await req.body).toString('utf8'));
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    return new URLSearchParams(requestBody.toString('utf8'));
 }
 // Filament request headers can be singular or repeated; OAuth uses one value.
 export function header(req, name) {

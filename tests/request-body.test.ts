@@ -278,8 +278,10 @@ suite('Request body readers', () => {
       const app = createTestApp();
       let readerCalls = 0;
       app.onRequestBody(async () => { readerCalls++; });
-      app.post('/', async (req, res) => { await res.send(await req.body); });
-      app.delete('/', async (req, res) => { await res.send(await req.body); });
+      app.post('/', async (req, res) => { await res.send((await req.body)!); });
+      app.delete('/', async (req, res) => {
+        await res.send((await req.body)!);
+      });
       const empty = await upload(app, request => { request.end(); });
       const port = await app.listen(0);
       try {
@@ -576,5 +578,144 @@ suite('Middleware upload cancellation', () => {
     assert.equal(result.status, 500);
     assert.equal(result.text, 'Explicit error');
     assert.equal(warnings.length, 1);
+  });
+});
+
+suite('Request body modes', () => {
+  test('route streaming consumes readers without retaining body telemetry',
+    async () => {
+      const app = createApp<FrameworkMeta>({ application: {
+        maxRequestSize: 1024,
+        requestBodyMode: 'streaming',
+        observability: { enabled: true, success: { requestBody: true } },
+      } }, {});
+      const events: string[] = [];
+      let observedBody: unknown = 'not finalised';
+      app.onRequestBody(async chunk => { events.push(chunk.toString()); });
+      app.onRequestBodyEnd(async () => { events.push('EOF'); });
+      app.post('/', async (req, res) => {
+        assert.equal(await req.body, undefined);
+        await res.send('ok');
+      });
+      app.onFinalize(req => {
+        observedBody = req.context.application?.observed?.requestInfo?.body;
+      });
+      const result = await upload(app, request => { request.end('upload'); });
+      assert.equal(result.status, 200);
+      assert.deepEqual(events, ['upload', 'EOF']);
+      assert.equal(observedBody, undefined);
+    });
+
+  test('switching during an upload discards buffered chunks', async () => {
+    const app = createTestApp();
+    const first = deferred();
+    const events: string[] = [];
+    app.onRequestBody(async (chunk, req) => {
+      events.push(chunk.toString());
+      if (events.length === 1) first.resolve();
+      else req.context.application!.requestBodyMode = 'streaming';
+    });
+    app.post('/', async (req, res) => {
+      assert.equal(await req.body, undefined);
+      await res.send('ok');
+    });
+    const result = await upload(app, async request => {
+      request.write('one');
+      await first.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      request.end('two');
+    });
+    assert.equal(result.status, 200);
+    assert.deepEqual(events, ['one', 'two']);
+  });
+
+  test('streaming body waits for end handlers', async () => {
+    const app = createTestApp();
+    const ended = deferred();
+    const release = deferred();
+    let resolved = false;
+    app.use(req => {
+      req.context.application!.requestBodyMode = 'streaming';
+      void req.body.then(() => { resolved = true; });
+    });
+    app.onRequestBodyEnd(async () => {
+      ended.resolve();
+      await release.promise;
+    });
+    app.post('/', async (req, res) => {
+      assert.equal(await req.body, undefined);
+      await res.send('ok');
+    });
+    const result = await upload(app, async request => {
+      request.end();
+      await ended.promise;
+      assert.equal(resolved, false);
+      release.resolve();
+    });
+    assert.equal(result.status, 200);
+    assert.equal(resolved, true);
+  });
+
+  test('reversing mode logs a fault and produces 500', async t => {
+    const errors: unknown[][] = [];
+    t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args));
+    for (const replace of ['property', 'application', 'context', 'delete']) {
+      const app = createTestApp();
+      app.use(req => {
+        req.context.application!.requestBodyMode = 'streaming';
+        if (replace === 'property') {
+          req.context.application!.requestBodyMode = 'buffered';
+        } else if (replace === 'application') {
+          req.context.application = { requestBodyMode: 'buffered' };
+        } else if (replace === 'context') {
+          req.context = { application: { requestBodyMode: 'buffered' } };
+        } else {
+          delete req.context.application!.requestBodyMode;
+        }
+      });
+      app.post('/', async () => { assert.fail('route must be skipped'); });
+      const result = await upload(app, request => request.flushHeaders());
+      assert.equal(result.status, 500);
+    }
+    assert.equal(errors.length, 4);
+    assert.ok(errors.every(([message]) =>
+      message === 'Request body mode error:',
+    ));
+  });
+
+  test('streaming still enforces byte limits and deadlines', async () => {
+    for (const timed of [false, true]) {
+      const app = createTestApp(3, timed ? 30 : 2000);
+      app.use(req => {
+        req.context.application!.requestBodyMode = 'streaming';
+      });
+      app.post('/', async (req, res) => {
+        await req.body;
+        await res.send('must not escape');
+      });
+      const result = await upload(app, request => {
+        if (timed) request.flushHeaders();
+        else request.end('four');
+      });
+      assert.equal(result.status, timed ? 408 : 413);
+    }
+  });
+
+  test('changing mode after buffering completes discards future body reads',
+    async t => {
+    const errors: unknown[][] = [];
+    t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args));
+    const app = createTestApp();
+    app.post('/', async (req, res) => {
+      const saved = req.body;
+      assert.equal((await saved)?.toString(), 'body');
+      req.context.application!.requestBodyMode = 'streaming';
+      assert.equal(await req.body, undefined);
+      assert.equal((await saved)?.toString(), 'body');
+      await res.send('ok');
+    });
+    const result = await upload(app, request => { request.end('body'); });
+    assert.equal(result.status, 200);
+    assert.equal(errors.length, 0);
   });
 });

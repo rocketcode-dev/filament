@@ -1,3 +1,10 @@
+/**
+ * Upload validation: POST bytes to /validate-utf8 to check UTF-8 encoding.
+ * A request-local fatal TextDecoder keeps partial characters across chunks;
+ * the end handler flushes it to reject an incomplete trailing character.
+ * Reader failures raise HttpError(400), while the route awaits req.body before
+ * reporting a successful validation.
+ */
 import { parseArgs, TextDecoder } from 'node:util';
 import { createApp, HttpError, } from '../src/index.js';
 const { values } = parseArgs({
@@ -32,6 +39,9 @@ app.onRequestBodyEnd(async (req) => {
 });
 app.post('/validate-utf8', async (req, res) => {
     const body = await req.body;
+    if (body === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
     await res.json({ valid: true, bytes: body.length });
 });
 app.listen(port).then(actualPort => {

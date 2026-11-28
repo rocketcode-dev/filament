@@ -19,6 +19,8 @@ This will run all test files in the `tests/` directory.
 The tests are organized as follows:
 
 - `tests/router.test.ts` - Tests for path routing utilities (pathToRegex, matchPath)
+- `tests/route-registration.test.ts` - Ambiguous and reserved route rejection,
+  supported patterns, and process fault/exit checks
 - `tests/headers.test.ts` - Tests for header mutation, repeatability, bulk
   operations, canonicalization, and freezing
 - `tests/tools.test.ts` - Tests for metadata merging and header-name normalization

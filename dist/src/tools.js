@@ -73,6 +73,7 @@ function getOwnPath(root, segments) {
  *
  * @example
  * ```typescript
+ * // Prefer a request-local override, falling back to endpoint policy.
  * const enabled = contextGet(req, 'trace.enabled');
  * ```
  */
@@ -97,7 +98,14 @@ function isPlainObject(value) {
  * finite JSON primitives, dense arrays, and plain data objects.
  *
  * This is intentionally stricter than JSON.stringify(), which silently
- * changes or omits several unsupported JavaScript values.
+ * changes or omits several unsupported JavaScript values. Rejects cycles,
+ * accessors, symbol keys, sparse arrays, and non-enumerable properties with a
+ * TypeError whose message identifies the offending path. Does not mutate value.
+ * The path and ancestors arguments carry diagnostic and recursion state.
+ *
+ * @example
+ * // Validate user metadata before freezing it; errors identify metadata paths.
+ * assertJsonLike({ roles: ['reader'], limit: 10 });
  */
 export function assertJsonLike(value, path = 'metadata', ancestors = new WeakSet()) {
     if (value === null || typeof value === 'string' ||
@@ -251,6 +259,13 @@ export function deepMerge(defaultMeta, ...sourcesAndDeepFreeze) {
 /**
  * Normalize a byte-size value. Unit suffixes are case-insensitive and use
  * binary multiples, so `2Mi`, `2MiB`, `2Mb`, and `2 MB` are all 2097152.
+ * Accepts non-negative safe integer numbers or decimal strings with optional
+ * K, M, G, T, or P units. Throws TypeError for invalid syntax or a result that
+ * is not a non-negative safe integer number of bytes.
+ *
+ * @example
+ * // Convert a readable upload limit into the byte count used by body readers.
+ * const limit = normalizeByteSize('2 MiB'); // 2097152 bytes
  */
 export function normalizeByteSize(value) {
     if (typeof value === 'number') {
@@ -280,6 +295,11 @@ export function normalizeByteSize(value) {
 /**
  * Apply conventional header casing, including common acronyms and compound
  * tokens. Preserve every non-casing distinction, including separators.
+ * Returns a display name without validating HTTP header-name syntax.
+ *
+ * @example
+ * // Preserve the conventional acronym when preparing a header for display.
+ * const name = normalizeHeaderName('x-request-id'); // X-Request-ID
  */
 export function normalizeHeaderName(name) {
     // Casing exceptions from the IANA HTTP Field Name Registry, including
@@ -287,5 +307,19 @@ export function normalizeHeaderName(name) {
     return name.toLowerCase().split('-').map(token => (Object.hasOwn(HEADER_SPECIAL_TOKENS, token)
         ? HEADER_SPECIAL_TOKENS[token]
         : token.charAt(0).toUpperCase() + token.slice(1))).join('-');
+}
+/** Serialise a JSON response, logging defects before the error flow runs. */
+export function serializeJsonResponse(value) {
+    try {
+        const result = JSON.stringify(value);
+        if (result === undefined) {
+            throw new TypeError('Response value has no JSON representation');
+        }
+        return result;
+    }
+    catch (error) {
+        console.error('JSON response serialization failed:', error);
+        throw error;
+    }
 }
 //# sourceMappingURL=tools.js.map

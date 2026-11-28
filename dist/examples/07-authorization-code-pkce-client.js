@@ -1,3 +1,9 @@
+/**
+ * PKCE client: exchange an authorization code without a client secret.
+ * Create a verifier and S256 challenge, validate the redirect state, then redeem
+ * the code with the original verifier and write to a protected reading list.
+ * Run the matching 07 server first and pass its address with --base-url.
+ */
 import { randomBytes } from 'node:crypto';
 import { bearer, clientBaseUrl, jsonResponse, postForm } from './lib/oauth-client.js';
 import { sha256Base64Url } from './lib/oauth.js';

@@ -1,5 +1,7 @@
 import { Headers } from './headers.js';
-/** An HTTP failure with optional response instructions. */
+/**
+ * An HTTP failure with optional response instructions.
+ */
 export class HttpError extends Error {
     headers;
     response;

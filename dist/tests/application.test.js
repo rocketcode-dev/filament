@@ -552,7 +552,7 @@ suite('Application', () => {
             let handlerCalled = false;
             app.post('/limited', async (req, res) => {
                 handlerCalled = true;
-                await res.send(await req.body);
+                await res.send((await req.body));
             });
             const resultPromise = app.listen(9894).then(async (port) => {
                 const response = await fetch(`http://localhost:${port}/limited`, {
@@ -864,7 +864,7 @@ suite('Application', () => {
                 .value(responsePromise)
                 .value({ body: 'onetwo', transformations: 0 }).deepEqual;
         });
-        TestBattery.test('should finish a stream when its handler later throws', battery => {
+        TestBattery.test('should abort a stream when its handler later throws', battery => {
             const app = createTestApp({ requiresAuth: false });
             const originalConsoleError = console.error;
             let logged = '';
@@ -879,23 +879,18 @@ suite('Application', () => {
                 };
                 try {
                     const port = await app.listen(0);
-                    const response = await fetch(`http://localhost:${port}/partial-stream`);
-                    return {
-                        status: response.status,
-                        body: await response.text(),
-                        logged,
-                    };
+                    const failed = await fetch(`http://localhost:${port}/partial-stream`).then(response => response.text()).then(() => false, () => true);
+                    return { failed, logged };
                 }
                 finally {
                     await app.close();
                     console.error = originalConsoleError;
                 }
             })();
-            battery.test('escaped bytes remain intact and the error is logged')
+            battery.test('incomplete delivery fails and the error is logged')
                 .value(responsePromise)
                 .value({
-                status: 200,
-                body: 'partial',
+                failed: true,
                 logged: 'Error after response started: Error: ' +
                     'too late to replace the response',
             }).deepEqual;
@@ -1187,6 +1182,7 @@ suite('Application', () => {
             battery.test('should have correct endpoint meta')
                 .value(metaPromise).value({
                 application: {
+                    automaticMethodNotAllowed: true,
                     maxRequestSize: 2097152,
                     observability: defaultObservability(),
                 },
@@ -1211,6 +1207,7 @@ suite('Application', () => {
                 .value(mergePromise)
                 .value({
                 application: {
+                    automaticMethodNotAllowed: true,
                     maxRequestSize: 2097152,
                     observability: defaultObservability(),
                 },

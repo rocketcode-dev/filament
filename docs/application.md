@@ -38,7 +38,33 @@ app.delete(...parts: RoutePart<T, C>[]): void
 A registration accepts exactly one handler, one or more paths, and zero or more
 endpoint overrides. Override objects merge in argument order. The convenience
 methods cover the five methods shown above; `route()` also accepts `OPTIONS` and
-`HEAD`. When multiple registrations match a request, the first one wins.
+`HEAD`. When multiple registrations match a request, the first one wins within
+the selected method. HEAD uses an explicit matching HEAD route first, then
+falls back to a matching GET route. The request method remains HEAD and no
+response content is sent. OPTIONS requires explicit registration.
+
+`application.automaticMethodNotAllowed` defaults to true. If a supported method
+has no route but the path matches routes for other methods, Filament raises
+`HttpError(405, 'Method Not Allowed')`. The default error response includes
+`Allow` with every matching method, plus HEAD wherever GET is available.
+Duplicates are removed and methods are sorted alphabetically. Unknown paths
+remain 404. As with other routing failures, middleware and upload readers are
+skipped; error handlers and finalisers still run. Custom handlers that replace
+the 405 response must preserve its required `Allow` header.
+
+Set this flag to false in the application defaults to return 404 for method
+mismatches. This is an application-wide setting; endpoint overrides do not
+change it. HEAD fallback still operates and OPTIONS is never generated
+automatically.
+
+```typescript
+const app = createApp({
+  application: {
+    maxRequestSize: '2MiB',
+    automaticMethodNotAllowed: false,
+  },
+}, {});
+```
 
 ## Route Contexts
 
@@ -128,6 +154,25 @@ app.listen(port: number): Promise<number>
 app.close(): Promise<void>
 ```
 
+Calling `listen()` while the application is starting, listening or closing is
+a programming fault: Filament logs the fault and immediately exits the process
+with code 1. The duplicate call cannot be recovered through a rejected promise.
+Await `close()` before starting the application again. A failed initial bind
+rejects its promise and permits a later startup attempt.
+
+`close()` stops accepting connections and rejects new requests on existing
+connections with 503. It logs an informational closing message with an absolute
+shutdown deadline, then waits for responses and finalisers. At the deadline it
+aborts active request signals, destroys remaining connections and resolves.
+Concurrent calls share the same shutdown promise. Application work must
+cooperate with cancellation; JavaScript tasks cannot be forcibly stopped.
+
+`application.gracefulShutdownTimeout` sets the shutdown allowance in
+milliseconds. When omitted, it is the sum of the application's default
+`requestBodyTimeout` and `requestExecutionTimeout` (60,000 by default). Endpoint
+and request overrides do not change that allowance. Explicit durations must be
+finite, positive and no greater than 2,147,483,647.
+
 ## Request Object
 
 ```typescript
@@ -137,14 +182,14 @@ interface Request<T extends FrameworkMeta, C extends ContextMeta> {
   params: Record<string, string>;
   query: Record<string, string | string[]>;
   headers: Headers;
-  readonly body: Promise<Buffer>;
+  readonly body: Promise<Buffer | undefined>;
   readonly signal: AbortSignal;
   endpointMeta: Readonly<T>;
   context: C;
 }
 ```
 
-## Request Size Limit
+## Request controls
 
 `application.maxRequestSize` limits request bodies for all matched methods. It
 accepts a byte count or a case-insensitive byte-size string. Familiar
@@ -156,6 +201,38 @@ forms use binary multiples, so `2Mi`, `2MiB`, `2Mb`, and `2 MB` all normalise to
 readers, in milliseconds. It defaults to 30,000, must be finite and positive,
 and must not exceed 2,147,483,647. Expiry enters the error flow with status 408.
 Both settings can be overridden per endpoint.
+
+`application.requestExecutionTimeout` defaults to 30,000 milliseconds. Its clock
+starts when the upload and reader work settles and stops when response headers
+are sent. It includes middleware, handlers, buffered transformers and error
+handlers; it does not limit a stream after headers or finalisers. Expiry logs an
+error, aborts `req.signal` and sends 503 if headers can still be sent. The same
+duration validation applies as for `requestBodyTimeout`.
+
+The request-local settings are `req.context.application.maxRequestSize`,
+`requestBodyTimeout` and `requestExecutionTimeout`. Each overrides endpoint
+metadata. Timeout changes use the original phase start, rather than restarting
+the clock. Synchronous initial middleware overrides apply before upload loading;
+later changes apply to ongoing work and cannot recover a rejected upload.
+Reducing the size below bytes already consumed rejects the upload with 413.
+
+```typescript
+app.use(req => {
+  if (req.path === '/large-upload') {
+    req.context.application ??= {};
+    req.context.application.maxRequestSize = '100MiB';
+    req.context.application.requestBodyTimeout = 120_000;
+    req.context.application.requestExecutionTimeout = 60_000;
+  }
+});
+```
+
+`application.requestBodyMode` selects `buffered` (default) or `streaming` in
+endpoint metadata. `req.context.application.requestBodyMode` overrides it for
+the current request. Streaming discards retained chunks and resolves `req.body`
+with undefined after EOF and reader completion. Reverting to buffering is a
+logged error; see the [complete mode
+contract](request-lifecycle.md#upload-modes).
 
 ## Related guides
 

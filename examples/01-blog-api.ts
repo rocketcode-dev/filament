@@ -102,7 +102,11 @@ app.get('/posts/:id', {}, async (req, res) => {
 app.post('/posts',
   { requiresAuth: true, role: 'editor', rateLimit: 10 },
   async (req, res) => {
-    const { title, content } = JSON.parse((await req.body).toString() || '{}');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+      throw new Error('Expected a buffered request body');
+    }
+    const { title, content } = JSON.parse(requestBody.toString() || '{}');
     const user = (req as any).user;
     
     const newPost = {
@@ -136,7 +140,11 @@ app.patch('/posts/:id',
       return;
     }
     
-    const { title, content } = JSON.parse((await req.body).toString() || '{}');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+      throw new Error('Expected a buffered request body');
+    }
+    const { title, content } = JSON.parse(requestBody.toString() || '{}');
     const updated = { ...post, title, content };
     posts.set(postId, updated);
 

@@ -7,6 +7,8 @@
 export interface PathMatch {
     params: Record<string, string>;
 }
+/** Parse a target without silently normalising the path used for routing. */
+export declare function parseRequestTarget(target: string): URL;
 /**
  * Convert Express-style path to RegExp and extract parameter names.
  *
@@ -15,12 +17,14 @@ export interface PathMatch {
  *
  * A final `:name*` parameter captures a non-empty remainder, including slashes.
  * It must occupy the entire final path segment.
+ * Each segment permits one parameter; prototype-related names are reserved.
  *
  * @param path - Path pattern with named parameters such as ':id' or ':path*'
  * @returns Object with compiled regex pattern and extracted parameter names
  *
  * @example
  * ```typescript
+ * // Compile named path segments into a pattern and ordered parameter names.
  * const { pattern, paramNames } = pathToRegex('/users/:id/posts/:postId');
  * // pattern: /^\\/users\\/([^\\/]+)\\/posts\\/([^\\/]+)$/
  * // paramNames: ['id', 'postId']
@@ -43,6 +47,7 @@ export declare function pathToRegex(path: string): {
  *
  * @example
  * ```typescript
+ * // Match a concrete URL path and read its extracted id parameter.
  * const { pattern, paramNames } = pathToRegex('/users/:id');
  * const match = matchPath('/users/123', pattern, paramNames);
  * if (match) {

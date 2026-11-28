@@ -1,3 +1,10 @@
+/**
+ * Device authorization server: connect user approval to a device token grant.
+ * Issue device and user codes, accept simulated approval, and answer token polls
+ * until a scoped token can be issued. Metadata-driven middleware protects notes.
+ * Run the matching 08 client against the printed URL. Grants and tokens live in
+ * memory, and the approval route stands in for an authenticated browser session.
+ */
 import { parseArgs } from 'node:util';
 import { createApp } from '../src/index.js';
 import { activeToken, formBody, header, issueToken, randomToken, } from './lib/oauth.js';
@@ -90,7 +97,11 @@ app.post('/token', async (req, res) => {
 // Protected resource: save a note after middleware enforces `notes:write`.
 app.post('/api/notes', { requiredScope: 'notes:write' }, async (req, res) => {
     const token = req.context.accessToken;
-    const text = JSON.parse((await req.body).toString() ?? '{}').text;
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+        throw new Error('Expected a buffered request body');
+    }
+    const text = JSON.parse(requestBody.toString() ?? '{}').text;
     await res.status(201).json({ saved: true, text, owner: token.subject });
 });
 app.listen(port).then(actualPort => {

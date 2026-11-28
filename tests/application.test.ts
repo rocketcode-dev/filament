@@ -527,7 +527,7 @@ suite('Application', () => {
       let capturedBody: any;
 
       app.post('/users', {}, async (req, res) => {
-        capturedBody = JSON.parse((await req.body).toString() || '{}');
+        capturedBody = JSON.parse((await req.body)!.toString() || '{}');
         res.status(201).json({ created: true, data: capturedBody });
       });
 
@@ -687,7 +687,7 @@ suite('Application', () => {
 
       app.post('/limited', async (req, res) => {
         handlerCalled = true;
-        await res.send(await req.body);
+        await res.send((await req.body)!);
       });
 
       const resultPromise = app.listen(9894).then(async port => {
@@ -1066,7 +1066,7 @@ suite('Application', () => {
     });
 
     TestBattery.test(
-      'should finish a stream when its handler later throws',
+      'should abort a stream when its handler later throws',
       battery => {
         const app = createTestApp({ requiresAuth: false });
         const originalConsoleError = console.error;
@@ -1084,25 +1084,23 @@ suite('Application', () => {
           };
           try {
             const port = await app.listen(0);
-            const response = await fetch(
+            const failed = await fetch(
               `http://localhost:${port}/partial-stream`,
+            ).then(response => response.text()).then(
+              () => false,
+              () => true,
             );
-            return {
-              status: response.status,
-              body: await response.text(),
-              logged,
-            };
+            return { failed, logged };
           } finally {
             await app.close();
             console.error = originalConsoleError;
           }
         })();
 
-        battery.test('escaped bytes remain intact and the error is logged')
+        battery.test('incomplete delivery fails and the error is logged')
           .value(responsePromise)
           .value({
-            status: 200,
-            body: 'partial',
+            failed: true,
             logged: 'Error after response started: Error: ' +
               'too late to replace the response',
           }).deepEqual;
@@ -1273,7 +1271,7 @@ suite('Application', () => {
       let capturedBody: any;
 
       rc.post('/users', {}, async (req, res) => {
-        capturedBody = JSON.parse((await req.body).toString() || '{}');
+        capturedBody = JSON.parse((await req.body)!.toString() || '{}');
         res.status(201).json({ created: true, data: capturedBody });
       });
 
@@ -1459,6 +1457,7 @@ suite('Application', () => {
       battery.test('should have correct endpoint meta')
         .value(metaPromise).value({
           application: {
+            automaticMethodNotAllowed: true,
             maxRequestSize: 2097152,
             observability: defaultObservability(),
           },
@@ -1491,6 +1490,7 @@ suite('Application', () => {
         .value(mergePromise)
         .value({
           application: {
+            automaticMethodNotAllowed: true,
             maxRequestSize: 2097152,
             observability: defaultObservability(),
           },

@@ -74,7 +74,11 @@ app.post('/token', async (req, res) => {
 // middleware enforces `text:analyze`.
 app.post('/api/analyze', { requiredScope: 'text:analyze' }, async (req, res) => {
   const token = req.context.accessToken as AccessToken;
-  const text = String(JSON.parse((await req.body).toString() ?? '{}').text ?? '');
+  const requestBody = await req.body;
+  if (requestBody === undefined) {
+    throw new Error('Expected a buffered request body');
+  }
+  const text = String(JSON.parse(requestBody.toString() ?? '{}').text ?? '');
   const words = text.trim() ? text.trim().split(/\s+/) : [];
   await res.json({ words: words.length, characters: text.length, performedBy: token.subject });
 });

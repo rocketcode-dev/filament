@@ -25,7 +25,11 @@ export function sha256Base64Url(value: string): string {
 
 // OAuth token endpoints conventionally consume URL-encoded form bodies.
 export async function formBody(req: Request): Promise<URLSearchParams> {
-  return new URLSearchParams((await req.body).toString('utf8'));
+  const requestBody = await req.body;
+  if (requestBody === undefined) {
+    throw new Error('Expected a buffered request body');
+  }
+  return new URLSearchParams(requestBody.toString('utf8'));
 }
 
 // Filament request headers can be singular or repeated; OAuth uses one value.

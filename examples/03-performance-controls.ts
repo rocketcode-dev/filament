@@ -140,7 +140,11 @@ app.post('/orders',
     priority: 'high',
   },
   async (req, res) => {
-    const order = JSON.parse((await req.body).toString() || '');
+    const requestBody = await req.body;
+    if (requestBody === undefined) {
+      throw new Error('Expected a buffered request body');
+    }
+    const order = JSON.parse(requestBody.toString() || '');
     
     res.status(201).json({
       orderId: Math.random().toString(36).substring(2, 9),

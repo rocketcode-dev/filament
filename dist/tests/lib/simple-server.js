@@ -38,7 +38,7 @@ export async function oneTimeServer(method, body, path = '/') {
                 await res.json(o);
             }
             else {
-                await res.send(await req.body);
+                await res.send((await req.body));
             }
         }
         responseDeferred.resolve(res);

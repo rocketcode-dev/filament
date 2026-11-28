@@ -106,7 +106,11 @@ app.post('/token', async (req, res) => {
 // `reading-list:write` scope.
 app.post('/api/reading-list', { requiredScope: 'reading-list:write' }, async (req, res) => {
   const token = req.context.accessToken as AccessToken;
-  const title = JSON.parse((await req.body).toString() ?? '{}').title;
+  const requestBody = await req.body;
+  if (requestBody === undefined) {
+    throw new Error('Expected a buffered request body');
+  }
+  const title = JSON.parse(requestBody.toString() ?? '{}').title;
   await res.status(201).json({ added: title, owner: token.subject, position: 1 });
 });
 

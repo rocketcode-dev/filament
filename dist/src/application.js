@@ -1,15 +1,18 @@
 import http from 'node:http';
 import https from 'node:https';
-import { URL } from 'node:url';
+import { Deadline, validateTimeout } from './deadline.js';
 import { HttpError } from './errors.js';
 import { defaultObservability } from './observability-defaults.js';
 import { registeredPolicyName, RequestIdFactory, RequestObserver, routePolicyName, } from './observability.js';
 import { RequestBody } from './request-body.js';
 import { requestOrigin } from './request-origin.js';
 import { Response } from './response.js';
-import { matchPath, pathToRegex } from './router.js';
-import { assertJsonLike, deepMerge, normalizeByteSize } from './tools.js';
+import { matchPath, parseRequestTarget, pathToRegex } from './router.js';
+import { assertJsonLike, deepMerge, normalizeByteSize, serializeJsonResponse, } from './tools.js';
 import { Headers, } from './types.js';
+const supportedMethods = new Set([
+    'DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT',
+]);
 /**
  * Main Application class for Filament.
  *
@@ -22,6 +25,7 @@ import { Headers, } from './types.js';
  *
  * @example
  * ```typescript
+ * // Connect typed route metadata to authentication middleware and start HTTP.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  * }
@@ -53,7 +57,12 @@ export class Application {
     defaultMeta;
     defaultContext;
     server;
+    serverReady = false;
     requestIdFactory;
+    activeResponses = new Map();
+    closing;
+    requests = new Set();
+    sockets = new Set();
     constructor(defaultMeta, defaultContext) {
         this.defaultMeta = this.mergeMeta(defaultMeta);
         this.defaultContext = deepMerge(defaultContext);
@@ -86,7 +95,15 @@ export class Application {
         }
         const mergedMeta = this.mergeMeta(this.defaultMeta, ...metas);
         for (const path of paths) {
-            const { pattern, paramNames } = pathToRegex(path);
+            let compiled;
+            try {
+                compiled = pathToRegex(path);
+            }
+            catch (error) {
+                console.error('Fault: Invalid route path:', path, error);
+                process.exit(1);
+            }
+            const { pattern, paramNames } = compiled;
             this.routes.push({
                 method,
                 path,
@@ -118,10 +135,23 @@ export class Application {
             return layer;
         });
         const result = deepMerge(layers[0], ...layers.slice(1));
-        const timeout = result.application.requestBodyTimeout;
-        if (timeout !== undefined &&
-            (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2_147_483_647)) {
-            throw new TypeError('requestBodyTimeout must be a positive timer delay');
+        const automatic405 = result.application.automaticMethodNotAllowed;
+        if (automatic405 !== undefined && typeof automatic405 !== 'boolean') {
+            throw new TypeError('automaticMethodNotAllowed must be a boolean');
+        }
+        result.application.automaticMethodNotAllowed ??= true;
+        const mode = result.application.requestBodyMode;
+        if (mode !== undefined && mode !== 'buffered' && mode !== 'streaming') {
+            throw new TypeError('requestBodyMode must be buffered or streaming');
+        }
+        for (const name of [
+            'requestBodyTimeout',
+            'requestExecutionTimeout',
+            'gracefulShutdownTimeout',
+        ]) {
+            const timeout = result.application[name];
+            if (timeout !== undefined)
+                validateTimeout(timeout, name);
         }
         result.application.observability = defaultObservability(result.application.observability ?? {});
         result.application.maxRequestSize = normalizeByteSize(result.application.maxRequestSize);
@@ -149,11 +179,15 @@ export class Application {
     use(handler) {
         this.middlewares.push(handler);
     }
-    /** Register an asynchronous listener for each incoming body chunk. */
+    /**
+     * Register an asynchronous listener for each incoming body chunk.
+     */
     onRequestBody(reader) {
         this.bodyReaders.push(reader);
     }
-    /** Register an asynchronous listener after all incoming body chunks. */
+    /**
+     * Register an asynchronous listener after all incoming body chunks.
+     */
     onRequestBodyEnd(handler) {
         this.bodyEndHandlers.push(handler);
     }
@@ -224,7 +258,9 @@ export class Application {
         }
         return !res.closed;
     }
-    /** Apply instructions only after the coordinator accepts their owner. */
+    /**
+     * Apply instructions only after the coordinator accepts their owner.
+     */
     async applyResponse(result, res) {
         for (const name of result.headers?.remove ?? [])
             res.headers.remove(name);
@@ -239,7 +275,7 @@ export class Application {
             res.statusCode = result.statusCode;
         if ('json' in result) {
             res.headers.set('Content-Type', 'application/json');
-            res.body = JSON.stringify(result.json) ?? 'undefined';
+            res.body = serializeJsonResponse(result.json);
         }
         else if (result.body !== undefined) {
             res.body = result.body;
@@ -258,11 +294,12 @@ export class Application {
         const responseHasEscaped = () => res.disconnected || res.committed || res.headers.frozen;
         const logLateError = (error) => {
             console.error('Error after response started:', error);
+            res.destroy();
         };
         const defaultHandler = async (error) => {
             try {
                 // Once headers have escaped, the status and body can no longer be
-                // replaced. Preserve the response and make the late failure observable.
+                // replaced. Abort incomplete delivery and log the failure.
                 if (responseHasEscaped()) {
                     logLateError(error);
                     return;
@@ -379,7 +416,7 @@ export class Application {
         let requestTargetError;
         let parsedUrl;
         try {
-            const url = parsedUrl = new URL(nodeReq.url || '/', `http://${nodeReq.headers.host || 'localhost'}`);
+            const url = parsedUrl = parseRequestTarget(nodeReq.url || '/');
             path = url.pathname;
             // Parse query parameters
             url.searchParams.forEach((value, key) => {
@@ -409,6 +446,8 @@ export class Application {
         });
         // Create a base request before routing so routing failures can use the
         // standard error and finalizer flow.
+        let context = body.bindContext(deepMerge(this.defaultContext));
+        let updateControls = () => { };
         const req = {
             get body() {
                 body.prioritize();
@@ -420,13 +459,18 @@ export class Application {
             params: {},
             query,
             headers: new Headers('request', headers),
-            context: deepMerge(this.defaultContext),
+            get context() { return context; },
+            set context(value) {
+                context = body.bindContext(value);
+                updateControls();
+            },
             endpointMeta: this.defaultMeta,
             _startTime: startTime,
         };
         // Create response object
         const res = new Response(nodeRes, {
             hasTransformers: !!this.transformers.length,
+            omitBody: method === 'HEAD',
             signal: req.signal,
             beforeSend: () => {
                 if (handlingError || res.disconnected || middlewareResponded)
@@ -443,6 +487,69 @@ export class Application {
             },
         });
         const observer = new RequestObserver(req, this.requestIdFactory, startTime);
+        body.onStreaming = () => { delete observer.observed.requestInfo?.body; };
+        /* The execution clock starts at body settlement and ends at headers. Its
+         * failure races policies and flushes a response if a policy stalls. */
+        let executionTimeout = 30_000;
+        let executionStarted = false;
+        let executionExpired = false;
+        let finished = false;
+        let rejectExecution;
+        const executionFailure = new Promise((_resolve, reject) => {
+            rejectExecution = reject;
+        });
+        void executionFailure.catch(() => { });
+        const executionDeadline = new Deadline(() => {
+            executionExpired = true;
+            const error = new HttpError(503, 'Request execution deadline exceeded');
+            console.error('Request execution deadline exceeded:', error);
+            handlingError = true;
+            body.cancel(error);
+            rejectExecution(error);
+            if (nodeRes.headersSent || res.disconnected)
+                return;
+            try {
+                res.status(503);
+                res.headers.set('Content-Type', 'application/json');
+                res.body = JSON.stringify({ error: 'Service Unavailable' });
+                void res.end().then(() => res.commit()).catch(() => res.destroy());
+            }
+            catch {
+                res.destroy();
+            }
+        });
+        const startExecution = () => {
+            if (finished || executionStarted || nodeRes.headersSent ||
+                res.disconnected)
+                return;
+            executionStarted = true;
+            executionDeadline.start(executionTimeout);
+        };
+        void body.body.then(startExecution, startExecution);
+        res.once('headers', () => executionDeadline.stop());
+        res.onDisconnect(() => executionDeadline.stop());
+        updateControls = () => {
+            const defaults = req.endpointMeta.application;
+            const overrides = req.context.application;
+            try {
+                body.configureLimits(normalizeByteSize(overrides?.maxRequestSize ?? defaults.maxRequestSize), validateTimeout(overrides?.requestBodyTimeout ??
+                    defaults.requestBodyTimeout ?? 30_000, 'requestBodyTimeout'));
+                executionTimeout = validateTimeout(overrides?.requestExecutionTimeout ??
+                    defaults.requestExecutionTimeout ?? 30_000, 'requestExecutionTimeout');
+                executionDeadline.update(executionTimeout);
+            }
+            catch (error) {
+                if (!(error instanceof HttpError)) {
+                    console.error('Invalid request controls:', error);
+                }
+                throw error;
+            }
+        };
+        body.onContextChange(updateControls);
+        this.activeResponses.set(res, () => {
+            body.cancel(new HttpError(503, 'Server shutting down'));
+            res.destroy();
+        });
         const closeUploadConnection = () => {
             if (nodeReq.complete)
                 return;
@@ -463,34 +570,64 @@ export class Application {
                 throw requestTargetError;
             let matchedRoute;
             let params = {};
-            for (const route of this.routes) {
-                if (route.method !== method)
-                    continue;
-                const match = matchPath(path, route.pattern, route.paramNames);
-                if (match) {
-                    matchedRoute = route;
-                    params = match.params;
-                    break;
+            // Explicit HEAD registrations take priority over GET fallback routes.
+            for (const candidate of method === 'HEAD' ? ['HEAD', 'GET'] : [method]) {
+                for (const route of this.routes) {
+                    if (route.method !== candidate)
+                        continue;
+                    const match = matchPath(path, route.pattern, route.paramNames);
+                    if (match) {
+                        matchedRoute = route;
+                        params = match.params;
+                        break;
+                    }
                 }
+                if (matchedRoute)
+                    break;
             }
             if (!matchedRoute) {
+                if (this.defaultMeta.application.automaticMethodNotAllowed &&
+                    (supportedMethods.has(method) ||
+                        this.routes.some(route => route.method === method))) {
+                    const allowed = new Set();
+                    for (const route of this.routes) {
+                        if (route.pattern.test(path)) {
+                            allowed.add(route.method);
+                            if (route.method === 'GET')
+                                allowed.add('HEAD');
+                        }
+                    }
+                    if (allowed.size) {
+                        throw new HttpError(405, 'Method Not Allowed', {
+                            Allow: [...allowed].sort().join(', '),
+                        });
+                    }
+                }
                 throw new HttpError(404, 'Not Found');
             }
             req.params = params;
             req.endpointMeta = matchedRoute.meta;
+            updateControls();
+            body.configureMode(matchedRoute.meta.application.requestBodyMode ?? 'buffered', req.context);
             observer.configure(matchedRoute.meta.application.observability, requestOrigin(nodeReq, matchedRoute.meta.application.observability?.trustedProxies), parsedUrl?.search ?? '', res);
-            body.start(req, this.bodyReaders, this.bodyEndHandlers, matchedRoute.meta.application.maxRequestSize, matchedRoute.meta.application.requestBodyTimeout ?? 30_000, value => observer.captureRequestBody(value));
             observer.finishSystem(res);
-            // Execute middleware chain
-            const shouldContinue = await this.executeMiddlewareChain(req, res, this.middlewares, observer, body, () => {
+            // Start middleware before ingestion so synchronous control overrides
+            // apply even when Node already has the complete upload available.
+            const middleware = this.executeMiddlewareChain(req, res, this.middlewares, observer, body, () => {
                 middlewareResponded = true;
                 closeUploadConnection();
             });
+            await Promise.resolve().then(() => body.start(req, this.bodyReaders, this.bodyEndHandlers, value => observer.captureRequestBody(value)));
+            const shouldContinue = await middleware;
             if (shouldContinue && !res.closed) {
                 try {
+                    body.validateDeclaration();
                     body.prioritize();
                     req.signal.throwIfAborted();
-                    await Promise.race([matchedRoute.handler(req, res), body.failure]);
+                    await Promise.race([
+                        matchedRoute.handler(req, res), body.failure, body.interruption,
+                        executionFailure,
+                    ]);
                     await body.body;
                 }
                 finally {
@@ -501,7 +638,10 @@ export class Application {
                 // Responses closed by middleware never reach this block.
                 await res.end();
                 if (!res.disconnected && !res.streaming && !res.committed) {
-                    await this.executeTransformers(req, res, observer);
+                    await Promise.race([
+                        this.executeTransformers(req, res, observer), executionFailure,
+                        body.interruption,
+                    ]);
                 }
             }
             // make sure the response is over.
@@ -522,7 +662,12 @@ export class Application {
                     ? caught
                     : new Error(String(caught));
             if (!(bodyFailed && res.closed)) {
-                await this.executeErrorHandlers(err, req, res, observer);
+                await Promise.race([
+                    this.executeErrorHandlers(err, req, res, observer), executionFailure,
+                ]).catch(error => {
+                    if (!executionExpired)
+                        throw error;
+                });
             }
         }
         finally {
@@ -537,12 +682,23 @@ export class Application {
                 await res.commit();
             }
             finally {
-                observer.prepareForFinalizers(res);
-                await this.executeFinalizers(req, res);
+                try {
+                    observer.prepareForFinalizers(res);
+                    await this.executeFinalizers(req, res);
+                }
+                finally {
+                    finished = true;
+                    executionDeadline.stop();
+                    this.activeResponses.delete(res);
+                }
             }
         }
     }
     async listen(protocol, ip, port, options) {
+        if (this.server) {
+            console.error('Fault: Application.listen() called while already active');
+            process.exit(1);
+        }
         const parameters = [protocol, ip, port, options];
         if (typeof protocol === 'number') {
             parameters.unshift('http');
@@ -567,13 +723,23 @@ export class Application {
         this.requestIdFactory ??= new RequestIdFactory(process.env.POD_NAME);
         return new Promise((resolve, reject) => {
             const listener = (req, res) => {
-                this.handleRequest(req, res).catch((err) => {
+                if (this.closing) {
+                    res.writeHead(503, { Connection: 'close' });
+                    res.end();
+                    return;
+                }
+                const request = this.handleRequest(req, res).catch((err) => {
                     console.error('Unhandled error in request handler:', err);
                     if (!res.headersSent) {
                         res.statusCode = 500;
                         res.end(JSON.stringify({ error: 'Internal Server Error' }));
                     }
+                    else {
+                        res.destroy();
+                    }
                 });
+                this.requests.add(request);
+                void request.then(() => this.requests.delete(request));
             };
             let server;
             switch (protocol) {
@@ -584,7 +750,14 @@ export class Application {
                     server = https.createServer(options, listener);
                     break;
             }
+            server.on('connection', socket => {
+                this.sockets.add(socket);
+                socket.once('close', () => this.sockets.delete(socket));
+            });
             server.on('error', (err) => {
+                if (!server.listening && this.server === server) {
+                    this.server = undefined;
+                }
                 if (err.code === 'EADDRINUSE') {
                     reject(new Error(`Port ${port} is already in use`));
                 }
@@ -596,6 +769,8 @@ export class Application {
                 }
             });
             const listenListener = () => {
+                if (this.server === server)
+                    this.serverReady = true;
                 const address = server.address();
                 if (address) {
                     if (typeof address === 'string') {
@@ -609,32 +784,94 @@ export class Application {
                     reject(new Error('Failed to get server port'));
                 }
             };
-            if (ip) {
-                server.listen(port, ip, listenListener);
-            }
-            else {
-                server.listen(port, listenListener);
-            }
             this.server = server;
+            this.serverReady = false;
+            try {
+                if (ip) {
+                    server.listen(port, ip, listenListener);
+                }
+                else {
+                    server.listen(port, listenListener);
+                }
+            }
+            catch (error) {
+                this.server = undefined;
+                reject(error);
+            }
         });
     }
     /**
      * Stop the server
      */
     close() {
-        return new Promise((resolve, reject) => {
-            if (this.server) {
-                this.server.close((err) => {
-                    if (err)
-                        reject(err);
-                    else
-                        resolve();
-                });
-            }
-            else {
-                resolve();
-            }
+        if (this.closing)
+            return this.closing;
+        const server = this.server;
+        if (!server)
+            return Promise.resolve();
+        const controls = this.defaultMeta.application;
+        const timeout = controls.gracefulShutdownTimeout ??
+            (controls.requestBodyTimeout ?? 30_000) +
+                (controls.requestExecutionTimeout ?? 30_000);
+        console.info('Closing server; shutdown deadline:', new Date(Date.now() + timeout).toISOString());
+        /* Stop admission immediately, then wait for sockets and finalisers. Force
+         * cancellation at the deadline even when application work ignores abort. */
+        let resolveClose;
+        let rejectClose;
+        const closing = new Promise((resolve, reject) => {
+            resolveClose = resolve;
+            rejectClose = reject;
         });
+        this.closing = closing;
+        let finished = false;
+        const finish = (error) => {
+            if (finished)
+                return;
+            finished = true;
+            deadline.stop();
+            server.off('error', failedStart);
+            if (this.server === server) {
+                this.server = undefined;
+                this.serverReady = false;
+            }
+            if (this.closing === closing)
+                this.closing = undefined;
+            if (error)
+                rejectClose(error);
+            else
+                resolveClose();
+        };
+        const deadline = new Deadline(() => {
+            for (const cancel of this.activeResponses.values()) {
+                try {
+                    cancel();
+                }
+                catch (error) {
+                    console.error('Error canceling request during shutdown:', error);
+                }
+            }
+            for (const socket of this.sockets)
+                socket.destroy();
+            finish();
+        }, true);
+        const failedStart = () => finish();
+        server.once('error', failedStart);
+        const pending = [...this.requests];
+        const stopListening = () => {
+            server.close(error => {
+                if (error)
+                    finish(error);
+                else
+                    void Promise.allSettled(pending).then(() => finish());
+            });
+            server.closeIdleConnections();
+        };
+        deadline.start(timeout);
+        if (this.serverReady)
+            stopListening();
+        else
+            server.once('listening', stopListening);
+        return closing;
     }
 }
 /**
@@ -653,6 +890,7 @@ export class Application {
  *
  * @example
  * ```typescript
+ * // Supply complete policy defaults when creating a typed application.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  *   rateLimit: number;

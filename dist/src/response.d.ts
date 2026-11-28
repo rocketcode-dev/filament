@@ -5,16 +5,26 @@ interface ResponseEvents {
     send: [data: Buffer, length: number];
     sendChunk: [data: Buffer, length: number];
     end: [];
-    /** Emitted synchronously when the status and headers become immutable. */
+    /**
+     * Emitted synchronously when the status and headers become immutable.
+     */
     headers: [];
-    /** Emitted once when the client disconnects before the response finishes. */
+    /**
+     * Emitted once when the client disconnects before the response finishes.
+     */
     disconnect: [];
 }
 export interface ResponseContext {
     hasTransformers?: boolean;
-    /** Request cancellation clears response operations waiting on the body. */
+    /** Discard HEAD content, preserving representation headers. */
+    omitBody?: boolean;
+    /**
+     * Request cancellation clears response operations waiting on the body.
+     */
     signal?: AbortSignal;
-    /** Application-owned barrier before successful response data escapes. */
+    /**
+     * Application-owned barrier before successful response data escapes.
+     */
     beforeSend?: () => Promise<unknown> | undefined;
 }
 /**
@@ -26,6 +36,7 @@ export interface ResponseContext {
  *
  * @example
  * ```typescript
+ * // Set response metadata, then serialise and send a JSON result.
  * res.status(200)
  *   .headers.set('Content-Type', 'application/json');
  * await res.json({ success: true });
@@ -68,12 +79,18 @@ export declare class Response extends EventEmitter<ResponseEvents> {
      * possible for anything. Stops transforms.
      */
     private _committed;
-    /** Set when the native response closes before it finishes. */
+    /**
+     * Set when the native response closes before it finishes.
+     */
     private _disconnected;
-    /** Lets pending native operations settle promptly after a disconnect. */
+    /**
+     * Lets pending native operations settle promptly after a disconnect.
+     */
     private _disconnectPromise;
     private _resolveDisconnect;
-    /** The shared completion promises for idempotent lifecycle operations. */
+    /**
+     * The shared completion promises for idempotent lifecycle operations.
+     */
     private _pendingBodyClose?;
     private _endPromise?;
     private _commitPromise?;
@@ -98,8 +115,12 @@ export declare class Response extends EventEmitter<ResponseEvents> {
      */
     set body(content: string | Buffer);
     get committed(): boolean;
-    /** Whether the client disconnected before the response finished. */
+    /**
+     * Whether the client disconnected before the response finished.
+     */
     get disconnected(): boolean;
+    /** Abort incomplete delivery so clients can detect a failed response. */
+    destroy(): void;
     /**
      * Run a callback once if the client disconnects before the response finishes.
      * If the disconnect already happened, the callback runs immediately.
@@ -123,7 +144,9 @@ export declare class Response extends EventEmitter<ResponseEvents> {
      * Can be called multiple times safely - subsequent calls are ignored.
      */
     end(): Promise<void>;
-    /** Close logically now while deferring native writes until validation. */
+    /**
+     * Close logically now while deferring native writes until validation.
+     */
     private deferBodyClose;
     /**
      * Send a JSON response with Content-Type: application/json header.

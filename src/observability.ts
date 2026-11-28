@@ -128,10 +128,8 @@ function maximumSettings(observability: Observability): ObservationSettings {
     return result;
   }, {} as ObservationSettings);
 
-  const candidates = [
-    statusSettings(observability, 200),
-    statusSettings(observability, 500),
-  ];
+  const success = mergeSettings(defaultSettings, observability.success);
+  const candidates = [success, mergeSettings(success, observability.failure)];
   for (const key of Object.keys(observability)) {
     if (/^\d+$/.test(key)) {
       candidates.push(statusSettings(observability, Number(key)));
@@ -412,12 +410,13 @@ export class RequestObserver<
       info.headers = this.filteredHeaders(res.headers.headers, 'response');
     }
     if (settings.responseBody && !res.streaming) {
-      info.body = res.body?.toString() ?? '';
+      info.body = this.req.method === 'HEAD' ? '' : res.body?.toString() ?? '';
     }
     this.prune(settings);
   }
 
   private responseData(data: Buffer, res: Response): void {
+    if (this.req.method === 'HEAD') return;
     if (this.stopped || !this.canCollect()) return;
     const settings = this.effectiveSettings(this.fixedStatus);
     if (!settings.responseBody || res.streaming) return;

@@ -28,6 +28,10 @@ interface BooleanObservabilityForStatus<B> {
     responseBody?: B;
 }
 export type ObservabilityForStatus = BooleanObservabilityForStatus<boolean>;
+/**
+ * Field restrictions for ContextMeta.application.observability outcomes.
+ * Only false is accepted: request context can disable fields, not enable them.
+ */
 export type NegativeObservabilityForStatus = BooleanObservabilityForStatus<false>;
 /**
  * Indicates what type of policy introduced this latency. `system` is the time
@@ -55,6 +59,7 @@ export type ResponseEndStatus = 'new' | 'open' | 'headers' | 'closed' | 'committ
  * a unit.
  */
 export type ResponseMode = 'buffered' | 'streaming';
+export type RequestBodyMode = 'buffered' | 'streaming';
 export interface ObservedTraceEntry {
     type: PolicyType;
     /**
@@ -86,19 +91,17 @@ export interface ObservedResponseInfo {
     body?: string;
 }
 export interface ObservedInfo {
-    /**
-     * Globally sortable transaction ID.
-     */
+    /** Globally sortable transaction ID. */
     requestId: string;
-    /**
-     * Time the transaction started, expressed as millis since the epoch
-     */
+    /** Time the transaction started, expressed as millis since the epoch */
     startTime: number;
     requestInfo?: ObservedRequestInfo;
     responseInfo?: ObservedResponseInfo;
     trace?: ObservedTraceEntry[];
 }
-/** A named permission overrides the fallback for unspecified names. */
+/**
+ * A named permission overrides the fallback for unspecified names.
+ */
 export interface ObservationPermissions<P = 'allow' | 'deny'> {
     default?: P;
     permissions?: Record<string, P>;
@@ -126,6 +129,18 @@ export interface Observability {
     /** Settings for an exact HTTP status code override its outcome settings. */
     [statusCode: number]: ObservabilityForStatus | undefined;
 }
+/**
+ * Request-local restrictions for ContextMeta.application.observability.
+ * Middleware can progressively disable observability features permitted by
+ * endpoint metadata; these settings cannot enable collection or grant access.
+ *
+ * Set enabled to false to stop further collection and remove collected details.
+ * Set outcome fields to false to suppress them, or deny named headers, cookies,
+ * and query parameters through request and response filters. Success settings
+ * also apply to failures; failure and exact-status restrictions add to them.
+ * Keep earlier restrictions when updating context so later policies only
+ * tighten what earlier policies allowed.
+ */
 export interface NegativeObservability {
     request?: ObservationFilters<'deny'>;
     response?: ObservationFilters<'deny'>;
@@ -141,6 +156,7 @@ export interface NegativeObservability {
  *
  * @example
  * ```typescript
+ * // Declare a typed request-local flag for middleware and handlers.
  * interface MyContext extends ContextMeta {
  *  includeWidget: true
  * }
@@ -148,6 +164,17 @@ export interface NegativeObservability {
  */
 export interface ContextMeta {
     application?: {
+        /**
+         * Streaming discards retained upload data and resolves body as undefined.
+         * Reverting to buffered is a logged fault, including after completion.
+         */
+        requestBodyMode?: RequestBodyMode;
+        /** Request-local upload byte limit, overriding endpoint metadata. */
+        maxRequestSize?: number | string;
+        /** Total upload/reader deadline from upload start, in milliseconds. */
+        requestBodyTimeout?: number;
+        /** Deadline from body completion to response headers, in milliseconds. */
+        requestExecutionTimeout?: number;
         /**
          * This can be used to disable observability as the request progresses
          */
@@ -161,6 +188,7 @@ export interface ContextMeta {
  *
  * @example
  * ```typescript
+ * // Declare the authentication policy fields carried by endpoint metadata.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  *   roles: string[];
@@ -168,18 +196,32 @@ export interface ContextMeta {
  * ```
  */
 export interface FrameworkMeta {
-    /**
-     * @internal Reserved for framework use
-     */
+    /** @internal Reserved for framework use */
     _internal?: unknown;
     /** Framework-level behavior shared by endpoint metadata. */
     application: {
         /**
-         * Maximum buffered request body size, as bytes or a byte-size string.
+         * Application-wide automatic 405/Allow responses; defaults to true.
+         * False preserves 404 for methods without a matching route.
+         */
+        automaticMethodNotAllowed?: boolean;
+        /** Initial upload mode, overridden by request context when present. */
+        requestBodyMode?: RequestBodyMode;
+        /**
+         * Maximum request body size in either mode, as bytes or a byte-size string.
          */
         maxRequestSize: number | string;
-        /** Total upload and reader deadline in milliseconds; defaults to 30000. */
+        /**
+         * Total upload and reader deadline in milliseconds; defaults to 30000.
+         */
         requestBodyTimeout?: number;
+        /** Body completion to response headers, in milliseconds; default 30000. */
+        requestExecutionTimeout?: number;
+        /**
+         * Server shutdown allowance; defaults to the application's upload plus
+         * execution timeout. Route and request overrides do not change shutdown.
+         */
+        gracefulShutdownTimeout?: number;
         /**
          * Information about the observability of an endpoint.
          */
@@ -203,6 +245,7 @@ export type InitHeader = Record<string, string | string[]> | [
  *
  * @example
  * ```typescript
+ * // Read route parameters, query values, and the completed upload in a handler.
  * app.get('/users/:id', {}, async (req, res) => {
  *   console.log(req.params.id, req.query, await req.body);
  * });
@@ -221,9 +264,10 @@ export interface Request<T extends FrameworkMeta = FrameworkMeta, C extends Cont
     headers: Headers;
     /**
      * Shared eager read. First access yields middleware priority to readers,
-     * even when the promise is saved without awaiting it.
+     * even when the promise is saved without awaiting it. Resolves after EOF and
+     * all readers/end handlers: a Buffer in buffered mode, otherwise undefined.
      */
-    readonly body: Promise<Buffer>;
+    readonly body: Promise<Buffer | undefined>;
     /** Aborted on prioritised body failure, early completion, or disconnect. */
     readonly signal: AbortSignal;
     /** Endpoint-specific metadata merged with default metadata */
@@ -237,13 +281,17 @@ export interface Request<T extends FrameworkMeta = FrameworkMeta, C extends Cont
     /** @internal Request start timestamp in milliseconds */
     _startTime?: number;
 }
-/** Header changes are applied in remove, set, add order. */
+/**
+ * Header changes are applied in remove, set, add order.
+ */
 export interface ResponseHeaders {
     remove?: string[];
     set?: Record<string, string | string[]>;
     add?: Record<string, string | string[]>;
 }
-/** A response instruction; statusCode makes middleware results terminal. */
+/**
+ * A response instruction; statusCode makes middleware results terminal.
+ */
 export type ResponseDescription = {
     headers?: ResponseHeaders;
     statusCode?: number;
@@ -254,7 +302,9 @@ export type ResponseDescription = {
     body?: never;
     json?: unknown;
 });
-/** Middleware returns instructions; it never owns the response object. */
+/**
+ * Middleware returns instructions; it never owns the response object.
+ */
 export type Middleware<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (req: Request<T, C>) => void | ResponseDescription | Promise<void | ResponseDescription>;
 /**
  * Request handler function type for routes.
@@ -266,6 +316,7 @@ export type Middleware<T extends FrameworkMeta = FrameworkMeta, C extends Contex
  *
  * @example
  * ```typescript
+ * // Use typed endpoint policy in a handler before producing its response.
  * const handler: AsyncRequestHandler<AppMeta> = async (req, res) => {
  *   if (req.endpointMeta.requiresAuth) {
  *     // check auth
@@ -301,6 +352,7 @@ export type RequestBodyEndHandler<T extends FrameworkMeta = FrameworkMeta, C ext
  *
  * @example
  * ```typescript
+ * // Map validation failures to HTTP 400 and other errors to a server error.
  * app.onError(async (err, req, res) => {
  *   if (err instanceof ValidationError) {
  *     res.status(400).json({ error: err.message });
@@ -322,6 +374,7 @@ export type ErrorHandler<T extends FrameworkMeta = FrameworkMeta, C extends Cont
  *
  * @example
  * ```typescript
+ * // Log the completed request after its final response status is known.
  * app.onFinalize(async (req, res) => {
  *   console.log(`${req.method} ${req.path} - ${res.statusCode}`);
  * });
@@ -340,6 +393,7 @@ export type Finalizer<T extends FrameworkMeta = FrameworkMeta, C extends Context
  *
  * @example
  * ```typescript
+ * // Add a timing header before the buffered response is committed.
  * app.onTransform(async (req, res) => {
  *   // Add timing header
  *   const duration = Date.now() - req._startTime!;

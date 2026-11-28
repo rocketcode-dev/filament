@@ -4,6 +4,10 @@ A TypeScript API framework where each endpoint declares which application-wide
 middleware behaviors apply. It serves a similar purpose to Express, with typed
 endpoint rules that keep route policy visible beside the route handler.
 
+Route registration rejects ambiguous parameter patterns and prototype-related
+parameter names with a fault log and exit code 1. See [routing](docs/routing.md)
+for the supported pattern rules.
+
 ## Why Filament?
 
 Choose Filament when your API has shared policies, such as authentication,
@@ -52,6 +56,9 @@ npm install
 npx tsx examples/01-blog-api.ts --port 3001
 ```
 
+After building, `npm start` runs the blog example; `npm run dev` builds and
+runs it. Both accept example arguments after `--`, such as `--port 3001`.
+
 Then open <http://127.0.0.1:3001/posts>. The [examples
 guide](examples/README.md)
 provides commands and requests for each example:
@@ -73,7 +80,8 @@ provides commands and requests for each example:
 
 Filament parses the request, matches a route and loads the body alongside
 middleware. Ordered body readers inspect chunks; `await req.body` returns the
-completed buffer. Middleware reads immutable `req.endpointMeta` rules;
+completed buffer, or undefined in streaming upload mode. Middleware reads
+immutable `req.endpointMeta` rules;
 mutable `req.context` carries data for the current request.
 
 The normal path is middleware → route handler → buffered response transformers

@@ -123,7 +123,11 @@ app.post('/token', async (req, res) => {
 // Protected resource: save a note after middleware enforces `notes:write`.
 app.post('/api/notes', { requiredScope: 'notes:write' }, async (req, res) => {
   const token = req.context.accessToken as AccessToken;
-  const text = JSON.parse((await req.body).toString() ?? '{}').text;
+  const requestBody = await req.body;
+  if (requestBody === undefined) {
+    throw new Error('Expected a buffered request body');
+  }
+  const text = JSON.parse(requestBody.toString() ?? '{}').text;
   await res.status(201).json({ saved: true, text, owner: token.subject });
 });
 

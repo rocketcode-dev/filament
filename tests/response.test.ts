@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { suite } from 'node:test';
 import { testWithOneTimeServer } from './lib/simple-server.js';
 
@@ -140,17 +141,16 @@ suite('Response', () => {
     );
 
     testWithOneTimeServer(
-      'should handle undefined in JSON',
+      'should reject undefined in JSON before sending',
       async (battery, res) => {
         let sentResponse:Buffer|undefined;
         res.on('send', (data: Buffer) => {
           sentResponse = data;
         });
-        await res.json(undefined);
-
-        battery.test('should stringify undefined as undefined')
-          .value(sentResponse?.toString() || '"WRONG"')
-          .value('undefined').equal;
+        assert.throws(() => res.json(undefined), /no JSON representation/);
+        battery.test('should leave the response open without sending data')
+          .value([sentResponse, res.closed])
+          .value([undefined, false]).deepEqual;
       }
     );
 

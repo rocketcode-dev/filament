@@ -1,3 +1,10 @@
+/**
+ * Authorization code server: protect a profile API with scoped bearer tokens.
+ * Public authorization and token routes issue and redeem single-use codes;
+ * metadata-driven middleware checks scopes and exposes the token in context.
+ * Run the matching 06 client against the printed URL. Users, approval, clients,
+ * codes, and tokens are local demonstration data rather than persistent accounts.
+ */
 import { parseArgs } from 'node:util';
 import { createApp } from '../src/index.js';
 import { activeToken, formBody, issueToken, randomToken, sameSecret, } from './lib/oauth.js';

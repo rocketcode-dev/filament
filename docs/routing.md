@@ -60,7 +60,19 @@ app.get('/posts/:postId/comments/:commentId', {}, async (req, res) => {
 
 Static path text is matched literally, and parameter values are percent-decoded.
 Paths must begin with `/` and match the entire request path. Ordinary parameters
-capture one non-empty segment. A catch-all parameter such as `:filename*` must
+capture one non-empty segment. Each segment may contain at most one parameter,
+including when literal text separates parameters: `/:first-:second` is invalid.
+Literal prefixes and suffixes around a single parameter remain supported.
+Parameter names matching own properties of `Object.prototype` (including
+`constructor`, `__proto__`, `toString` and `hasOwnProperty`), and `prototype`,
+are reserved. Names are case-sensitive.
+
+Registering an invalid route path logs a fault and immediately exits with code
+1, including registration through a route context. This is a configuration
+failure; catching an exception cannot allow startup to continue. The standalone
+`pathToRegex()` utility instead throws `TypeError` for invalid patterns.
+
+A catch-all parameter such as `:filename*` must
 occupy the entire final segment and captures a non-empty remainder, including
 slashes, as a single string:
 
@@ -75,6 +87,16 @@ app.get('/media/:permalink/:filename*', {}, async (req, res) => {
 A catch-all does not match a missing or empty remainder. Other asterisks remain
 literal. Filament does not interpret optional segments or regular-expression
 syntax in route strings.
+
+Request targets are validated before routing. Origin-form paths and absolute
+HTTP(S) targets are accepted without normalising their path. Targets beginning
+with `//`, containing raw backslashes, fragments or whitespace, or requiring
+path normalisation (including encoded dot segments) enter the 400 error flow.
+Ordinary percent-encoded parameter values are still decoded after matching.
+
+Method mismatches return 405 with `Allow` by default when another method matches
+the path. Unknown paths return 404. See the [application-wide setting and error
+contract](application.md#http-methods) to disable automatic 405 responses.
 
 ## Endpoint Rule Merging
 

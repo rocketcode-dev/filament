@@ -69,6 +69,8 @@ export type ResponseEndStatus =
  */
 export type ResponseMode = 'buffered'|'streaming';
 
+export type RequestBodyMode = 'buffered'|'streaming';
+
 export interface ObservedTraceEntry {
   type: PolicyType;
   /**
@@ -182,6 +184,17 @@ export interface NegativeObservability {
 export interface ContextMeta {
   application?: {
     /**
+     * Streaming discards retained upload data and resolves body as undefined.
+     * Reverting to buffered is a logged fault, including after completion.
+     */
+    requestBodyMode?: RequestBodyMode,
+    /** Request-local upload byte limit, overriding endpoint metadata. */
+    maxRequestSize?: number | string,
+    /** Total upload/reader deadline from upload start, in milliseconds. */
+    requestBodyTimeout?: number,
+    /** Deadline from body completion to response headers, in milliseconds. */
+    requestExecutionTimeout?: number,
+    /**
      * This can be used to disable observability as the request progresses
      */
     observability?: NegativeObservability,
@@ -208,13 +221,27 @@ export interface FrameworkMeta {
   /** Framework-level behavior shared by endpoint metadata. */
   application: {
     /**
-     * Maximum buffered request body size, as bytes or a byte-size string.
+     * Application-wide automatic 405/Allow responses; defaults to true.
+     * False preserves 404 for methods without a matching route.
+     */
+    automaticMethodNotAllowed?: boolean;
+    /** Initial upload mode, overridden by request context when present. */
+    requestBodyMode?: RequestBodyMode;
+    /**
+     * Maximum request body size in either mode, as bytes or a byte-size string.
      */
     maxRequestSize: number | string;
     /**
      * Total upload and reader deadline in milliseconds; defaults to 30000.
      */
     requestBodyTimeout?: number;
+    /** Body completion to response headers, in milliseconds; default 30000. */
+    requestExecutionTimeout?: number;
+    /**
+     * Server shutdown allowance; defaults to the application's upload plus
+     * execution timeout. Route and request overrides do not change shutdown.
+     */
+    gracefulShutdownTimeout?: number;
     /**
      * Information about the observability of an endpoint.
      */
@@ -264,9 +291,10 @@ export interface Request<
   headers: Headers;
   /**
    * Shared eager read. First access yields middleware priority to readers,
-   * even when the promise is saved without awaiting it.
+   * even when the promise is saved without awaiting it. Resolves after EOF and
+   * all readers/end handlers: a Buffer in buffered mode, otherwise undefined.
    */
-  readonly body: Promise<Buffer>;
+  readonly body: Promise<Buffer | undefined>;
   /** Aborted on prioritised body failure, early completion, or disconnect. */
   readonly signal: AbortSignal;
   /** Endpoint-specific metadata merged with default metadata */

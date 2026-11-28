@@ -97,7 +97,11 @@ app.post('/payments', {
   },
   service: 'payment-service',
 }, async function createPayment(req, res) {
-  const body = JSON.parse((await req.body).toString() || '{}') as {
+  const requestBody = await req.body;
+  if (requestBody === undefined) {
+    throw new Error('Expected a buffered request body');
+  }
+  const body = JSON.parse(requestBody.toString() || '{}') as {
     amount?: number;
   };
   await res.status(201).json({

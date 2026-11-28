@@ -29,11 +29,22 @@ class Response {
   onDisconnect(listener: () => void): Response;
   end(): Promise<void>;
   commit(): Promise<void>;
+  destroy(): void;
 }
 ```
 
 Read and mutate headers through `res.headers`, for example
 `res.headers.set('Content-Type', 'text/plain')`.
+
+JSON response values must have a JSON representation. Undefined values,
+including values whose `toJSON()` returns undefined, are application defects.
+Serialisation failures are logged as errors and enter the error-handler flow;
+the default response is HTTP 500. This also applies to middleware JSON results.
+
+An unhandled failure after streaming headers have escaped destroys the
+incomplete response so clients can detect failed delivery. It does not send a
+normal end marker. Completed responses cannot be retracted. `destroy()` also
+settles pending response operations and invokes disconnect callbacks.
 
 Without response transformers, responses stream by default. Registering any
 transformer makes buffered mode the default so the transformer can inspect and
@@ -86,6 +97,14 @@ Calling `json()`, `send()`, or `end()` in a route handler closes its response
 but
 does not bypass buffered transformation. Streaming responses never transform.
 Middleware-produced and error-flow responses bypass transformers entirely.
+
+### HEAD responses
+
+An explicit matching HEAD route takes priority. Otherwise HEAD runs the matching
+GET route with its metadata and middleware; `req.method` remains HEAD. Status
+and headers follow normal response processing, but native response content is
+discarded. Buffered transformers still receive the representation body so their
+header changes match GET. Streaming chunks are discarded without buffering.
 
 ## Headers
 

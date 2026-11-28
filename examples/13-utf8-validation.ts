@@ -51,6 +51,9 @@ app.onRequestBodyEnd(async req => {
 
 app.post('/validate-utf8', async (req, res) => {
   const body = await req.body;
+  if (body === undefined) {
+    throw new Error('Expected a buffered request body');
+  }
   await res.json({ valid: true, bytes: body.length });
 });
 

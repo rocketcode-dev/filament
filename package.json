@@ -7,8 +7,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "start": "node dist/src/example.js",
-    "dev": "tsc && node dist/src/example.js",
+    "start": "node dist/examples/01-blog-api.js",
+    "dev": "tsc && node dist/examples/01-blog-api.js",
     "test": "npm run build && node --test dist/tests/**/*.test.js",
     "test:coverage": "npm run build && node --experimental-test-coverage --test-coverage-include='dist/src/**/*.js' --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=95 --test dist/tests/**/*.test.js",
     "prepublishOnly": "npm run build && npm run test",

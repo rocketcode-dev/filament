@@ -1,3 +1,10 @@
+/**
+ * Disconnect-aware streaming: emit periodic lines from GET /ticks.
+ * Register onDisconnect to abort the timer when the client leaves, await chunks
+ * for backpressure, and distinguish cancellation from other failures.
+ * Use --interval and --count to control the stream, then disconnect a client
+ * early to observe cleanup.
+ */
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createApp } from '../src/index.js';

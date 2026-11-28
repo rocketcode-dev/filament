@@ -50,9 +50,9 @@ priority, warnings, and cancellation. Finalisers always run.
 Filament consumes the incoming stream and passes each chunk to readers in
 registration order, awaiting each reader's `Promise<void>`
 before continuing. Filament combines accepted chunks and resolves the shared
-`req.body: Promise<Buffer>` after the upload, readers, and end handlers
-complete. Body
-loading starts eagerly alongside middleware; awaiting `req.body` pauses the
+`req.body: Promise<Buffer | undefined>` after the upload, readers, and end
+handlers complete. Body loading starts eagerly alongside middleware; awaiting
+`req.body` pauses the
 calling middleware or handler until the body is ready.
 
 Register `app.onRequestBodyEnd(async (req) => { ... })` to finalise
@@ -66,6 +66,49 @@ End handlers share the upload deadline, `req.signal`, and request context.
 Readers and end handlers receive no `res`; throw `HttpError` to propose an error
 response. They must not await `req.body`, which depends on their completion.
 Authentication may still be in progress.
+
+### Upload modes
+
+Filament owns consumption in both modes. Ordered body readers receive every
+accepted chunk with backpressure, and end handlers run after EOF. The shared
+`req.body` promise resolves only after all this work completes: a Buffer in
+buffered mode, or undefined in streaming mode. Failures reject the promise in
+both modes. Byte limits, upload deadlines and cancellation apply to both.
+
+Buffering is the default. Set `application.requestBodyMode: 'streaming'` in
+endpoint metadata to begin without retention. The request-local override is
+`req.context.application.requestBodyMode`; it can also be supplied through the
+default context. An absent override uses the endpoint mode.
+
+```typescript
+app.use(req => {
+  if (req.path === '/upload') {
+    req.context.application ??= {};
+    req.context.application.requestBodyMode = 'streaming';
+  }
+});
+```
+
+Changing from buffered to streaming immediately discards retained chunks and
+prevents further retention. Earlier chunks have already passed through readers;
+they are not replayed. Streaming request bodies are excluded from body
+telemetry.
+Successful response writes still wait for upload validation.
+
+Changing from streaming to buffered logs an error and enters the error flow,
+whose default response is HTTP 500. Replacing or removing context settings that
+would restore buffering has the same effect. Switching to streaming after a
+successful upload is harmless: future `req.body` reads resolve with undefined
+and collected body telemetry is removed. A promise saved before that switch
+keeps its resolved Buffer; it cannot be changed retroactively. Reassigning the
+same effective mode is harmless.
+Changing to streaming after an upload failure does not replace that failure.
+
+Readers start alongside middleware after its initial synchronous invocation,
+so a later override can discard data buffered while middleware awaited other
+work. Use endpoint metadata to avoid that
+initial retention. The body type is `Buffer | undefined` in every mode;
+consumers that need a Buffer must check the resolved value.
 
 ```typescript
 app.onRequestBodyEnd(async req => {
@@ -191,11 +234,16 @@ instances for framework-detected failures such as malformed encoded parameters
 error handler leaves the response open, Filament automatically tries the next
 handler and eventually its default JSON response. Closing the response marks the
 error as handled. If headers have already been sent by a streaming response,
-Filament preserves the escaped response and logs the late error instead. Errors
-thrown by finalizers are logged and do not prevent later finalizers from
+Filament logs the late error and destroys the incomplete response so clients
+can detect failed delivery. A completed response cannot be retracted. Errors
+thrown by finalisers are logged and do not prevent later finalisers from
 running.
 The default handler preserves messages for statuses below 500 and returns
 `Internal Server Error` for server failures.
+
+Execution deadline expiry sends 503 directly so stalled custom policies cannot
+prevent a response. See [request controls](application.md#request-controls) for
+the clock boundaries, request-local overrides and bounded server shutdown.
 
 ## Extension points
 

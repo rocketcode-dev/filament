@@ -394,3 +394,17 @@ export function normalizeHeaderName(name: string): string {
       : token.charAt(0).toUpperCase() + token.slice(1)
   )).join('-');
 }
+
+/** Serialise a JSON response, logging defects before the error flow runs. */
+export function serializeJsonResponse(value: unknown): string {
+  try {
+    const result = JSON.stringify(value);
+    if (result === undefined) {
+      throw new TypeError('Response value has no JSON representation');
+    }
+    return result;
+  } catch (error) {
+    console.error('JSON response serialization failed:', error);
+    throw error;
+  }
+}
