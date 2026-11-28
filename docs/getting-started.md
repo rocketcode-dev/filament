@@ -36,12 +36,11 @@ const defaultMeta: AppMeta = {
 const app = createApp<AppMeta>(defaultMeta, {});
 
 // Define application-wide behavior
-app.use(async (req, res) => {
+app.use(async (req) => {
   if (req.endpointMeta.requiresAuth) {
     const token = req.headers.get('Authorization');
     if (!token) {
-      await res.status(401).json({ error: 'Unauthorized' });
-      return;
+      return { statusCode: 401, json: { error: 'Unauthorised' } };
     }
     // validate token...
   }

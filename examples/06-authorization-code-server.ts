@@ -39,16 +39,20 @@ const client = {
 // Protect only routes that declare `requiredScope` in their endpoint metadata.
 // Public OAuth endpoints pass through; protected API routes receive the
 // validated token through request-local context.
-app.use(async (req, res) => {
+app.use(async (req) => {
   const requiredScope = req.endpointMeta.requiredScope;
   if (!requiredScope) {
     return;
   }
   const token = activeToken(req, tokens, requiredScope);
   if (!token) {
-    res.headers.set('WWW-Authenticate', `Bearer scope="${requiredScope}"`);
-    await res.status(401).json({ error: 'invalid_token' });
-    return;
+    return {
+      statusCode: 401,
+      headers: { set: {
+        'WWW-Authenticate': `Bearer scope="${requiredScope}"`,
+      } },
+      json: { error: 'invalid_token' },
+    };
   }
   req.context.accessToken = token;
 });

@@ -37,12 +37,13 @@ function copyObservation(observed) {
 }
 // This is application behavior, not reporting built into Filament. It makes
 // the framework-generated ID available to callers for log correlation.
-app.use(async function publishCorrelationId(req, res) {
+app.use(async function publishCorrelationId(req) {
     if (!req.endpointMeta.application.observability?.enabled)
         return;
     const requestId = req.context.application?.observed?.requestId;
-    if (requestId)
-        res.headers.set('X-Request-Id', requestId);
+    if (requestId) {
+        return { headers: { set: { 'X-Request-Id': requestId } } };
+    }
 });
 app.get('/users/:id', { service: 'user-service' }, async function getUser(req, res) {
     await new Promise(resolve => setTimeout(resolve, 20));

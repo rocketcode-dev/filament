@@ -34,16 +34,20 @@ const tokens = new Map<string, AccessToken>();
 
 // Metadata-driven bearer middleware protects only resource endpoints and puts
 // the validated token in request-local context for the endpoint handler.
-app.use(async (req, res) => {
+app.use(async (req) => {
   const requiredScope = req.endpointMeta.requiredScope;
   if (!requiredScope) {
     return;
   }
   const token = activeToken(req, tokens, requiredScope);
   if (!token) {
-    res.headers.set('WWW-Authenticate', `Bearer scope="${requiredScope}"`);
-    await res.status(401).json({ error: 'invalid_token' });
-    return;
+    return {
+      statusCode: 401,
+      headers: { set: {
+        'WWW-Authenticate': `Bearer scope="${requiredScope}"`,
+      } },
+      json: { error: 'invalid_token' },
+    };
   }
   req.context.accessToken = token;
 });

@@ -464,9 +464,9 @@ suite('Application', () => {
         TestBattery.test('should treat a middleware response as terminal', (battery) => {
             const app = createTestApp({ requiresAuth: false });
             const order = [];
-            app.use(async (_req, res) => {
+            app.use(async (_req) => {
                 order.push('terminal middleware');
-                await res.status(401).json({ error: 'Unauthorized' });
+                return { statusCode: 401, json: { error: 'Unauthorized' } };
             });
             app.use(async () => {
                 order.push('later middleware');

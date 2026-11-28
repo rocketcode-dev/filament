@@ -28,16 +28,20 @@ const clients = new Map([
 
 // Metadata-driven bearer middleware ensures that only tokens containing the
 // endpoint's required scope reach the protected handler.
-app.use(async (req, res) => {
+app.use(async (req) => {
   const requiredScope = req.endpointMeta.requiredScope;
   if (!requiredScope) {
     return;
   }
   const token = activeToken(req, tokens, requiredScope);
   if (!token) {
-    res.headers.set('WWW-Authenticate', `Bearer scope="${requiredScope}"`);
-    await res.status(401).json({ error: 'invalid_token' });
-    return;
+    return {
+      statusCode: 401,
+      headers: { set: {
+        'WWW-Authenticate': `Bearer scope="${requiredScope}"`,
+      } },
+      json: { error: 'invalid_token' },
+    };
   }
   req.context.accessToken = token;
 });

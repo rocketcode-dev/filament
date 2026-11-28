@@ -37,7 +37,7 @@ const posts = new Map([
 ]);
 
 // Authentication middleware
-app.use(async (req, res) => {
+app.use(async (req) => {
   if (req.endpointMeta.requiresAuth) {
     let token = req.headers.get('authorization');
 
@@ -46,14 +46,12 @@ app.use(async (req, res) => {
     }
 
     if (!token) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      return { statusCode: 401, json: { error: 'Authentication required' } };
     }
     
     const user = users.get(token);
     if (!user) {
-      res.status(401).json({ error: 'Invalid token' });
-      return;
+      return { statusCode: 401, json: { error: 'Invalid token' } };
     }
     
     // Attach user to request (in real app, extend Request type)
@@ -63,22 +61,20 @@ app.use(async (req, res) => {
 });
 
 // Role-based authorization middleware
-app.use(async (req, res) => {
+app.use(async (req) => {
   const requiredRole = req.endpointMeta.role;
   
   if (requiredRole) {
     const user = (req as any).user;
     
     if (!user) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      return { statusCode: 401, json: { error: 'Authentication required' } };
     }
     
     const roleHierarchy = { viewer: 1, editor: 2, admin: 3 };
     
     if (roleHierarchy[user.role as keyof typeof roleHierarchy] < roleHierarchy[requiredRole]) {
-      res.status(403).json({ error: 'Insufficient permissions' });
-      return;
+      return { statusCode: 403, json: { error: 'Insufficient permissions' } };
     }
   }
   

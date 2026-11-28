@@ -1,0 +1,45 @@
+import { createHash } from 'node:crypto';
+import { parseArgs } from 'node:util';
+import { createApp, } from '../src/index.js';
+const { values } = parseArgs({
+    options: {
+        port: { type: 'string' },
+        silent: { type: 'boolean' },
+    },
+});
+const port = Number(values.port ?? 0);
+const silent = values.silent ?? false;
+const app = createApp({
+    application: { maxRequestSize: '2MiB' },
+}, { bytes: 0 });
+app.onRequestBody(async (chunk, req) => {
+    // Create mutable state per request, rather than in the default context.
+    req.context.hash ??= createHash('sha256');
+    req.context.hash.update(chunk);
+    req.context.bytes += chunk.length;
+});
+app.onRequestBodyEnd(async (req) => {
+    // Empty bodies never call readers, but still have a SHA-256 checksum.
+    const hash = req.context.hash ?? createHash('sha256');
+    req.context.checksum = hash.digest('hex');
+});
+app.post('/checksum', async (req, res) => {
+    await req.body;
+    await res.json({
+        algorithm: 'sha256',
+        bytes: req.context.bytes,
+        checksum: req.context.checksum,
+    });
+});
+app.listen(port).then(actualPort => {
+    if (!silent) {
+        const url = `http://127.0.0.1:${actualPort}`;
+        console.log(`\nUpload checksum running on ${url}`);
+        console.log('\nEndpoints:');
+        console.log('  POST /checksum - Return SHA-256 checksum and byte count');
+        console.log('\nTry:');
+        console.log(`  curl --data-binary @package.json ${url}/checksum`);
+        console.log('');
+    }
+});
+//# sourceMappingURL=12-upload-checksum.js.map

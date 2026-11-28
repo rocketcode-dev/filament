@@ -1,5 +1,6 @@
+import assert from 'node:assert/strict';
 import http from 'node:http';
-import { suite } from 'node:test';
+import { suite, test } from 'node:test';
 import TestBattery from 'test-battery';
 import { createApp, HttpError, } from '../src/index.js';
 function deferred() {
@@ -98,6 +99,7 @@ suite('Request body readers', () => {
             app.onRequestBody(async () => { events.push('later reader'); });
             app.use(async (req) => {
                 entered.resolve();
+                void req.body;
                 await new Promise(resolve => {
                     req.signal.addEventListener('abort', () => {
                         events.push('aborted');
@@ -136,14 +138,13 @@ suite('Request body readers', () => {
     TestBattery.test('preserves a reader-provided response', battery => {
         const result = (async () => {
             const app = createTestApp();
-            const error = new HttpError(422, 'Rejected');
+            const error = new HttpError({
+                statusCode: 422, body: 'reader response',
+                headers: { set: { 'X-Reader': 'yes' } },
+            });
             const finalized = deferred();
             let sameError = false;
-            app.onRequestBody(async (_chunk, _req, res) => {
-                res.headers.set('X-Reader', 'yes');
-                await res.status(422).send('reader response');
-                throw error;
-            });
+            app.onRequestBody(async () => { throw error; });
             app.post('/', async (_req, res) => { await res.send('success'); });
             app.onFinalize(async (req) => {
                 try {
@@ -205,7 +206,7 @@ suite('Request body readers', () => {
         const result = (async () => {
             const app = createTestApp();
             let route = false;
-            app.use(async (_req, res) => { await res.status(401).send('auth'); });
+            app.use(async () => ({ statusCode: 401, body: 'auth' }));
             app.post('/', async () => { route = true; });
             const response = await upload(app, request => {
                 request.flushHeaders();
@@ -220,10 +221,10 @@ suite('Request body readers', () => {
             const app = createTestApp();
             const sending = deferred();
             const events = [];
-            app.use(async (_req, res) => {
-                void res.send('terminal');
-                events.push(String(res.closed));
+            app.use(async () => {
+                events.push('returned');
                 sending.resolve();
+                return { statusCode: 200, body: 'terminal' };
             });
             app.use(async () => { events.push('later middleware'); });
             app.post('/', async () => { events.push('route'); });
@@ -235,7 +236,7 @@ suite('Request body readers', () => {
             return [response.status, response.text, events];
         })();
         battery.test('closes logically before sending bytes')
-            .value(result).value([200, 'terminal', ['true']]).deepEqual;
+            .value(result).value([200, 'terminal', ['returned']]).deepEqual;
     });
     TestBattery.test('counts bytes across separate chunks', battery => {
         const result = (async () => {
@@ -301,6 +302,259 @@ suite('Request body readers', () => {
         })();
         battery.test('returns 408 even if a reader never settles')
             .value(result).value([408, 408]).deepEqual;
+    });
+});
+suite('Request body end handlers', () => {
+    test('awaits ordered end handlers, including empty bodies', async () => {
+        for (const body of ['', 'hello']) {
+            const app = createTestApp();
+            const events = [];
+            const entered = deferred();
+            const release = deferred();
+            app.onRequestBody(async () => { events.push('chunk'); });
+            app.onRequestBodyEnd(async () => {
+                events.push('first');
+                entered.resolve();
+                await release.promise;
+            });
+            app.onRequestBodyEnd(async () => { events.push('second'); });
+            app.use(async (req) => {
+                await req.body;
+                events.push('body');
+            });
+            app.post('/', async (_req, res) => { await res.send('ok'); });
+            const result = await upload(app, async (request) => {
+                request.end(body);
+                await entered.promise;
+                assert.deepEqual(events, body ? ['chunk', 'first'] : ['first']);
+                release.resolve();
+            });
+            assert.equal(result.status, 200);
+            assert.deepEqual(events, [
+                ...(body ? ['chunk'] : []), 'first', 'second', 'body',
+            ]);
+        }
+    });
+    test('rejects after body access and skips later work', async () => {
+        const app = createTestApp();
+        const events = [];
+        app.onRequestBodyEnd(async () => {
+            throw new HttpError(400, 'Incomplete JSON', { 'X-Invalid': 'json' });
+        });
+        app.onRequestBodyEnd(async () => { events.push('later'); });
+        app.use(async (req) => {
+            void req.body;
+            await new Promise(resolve => {
+                req.signal.addEventListener('abort', () => resolve(), { once: true });
+            });
+        });
+        app.post('/', async (_req, res) => {
+            events.push('route');
+            await res.send('ok');
+        });
+        const result = await upload(app, request => { request.end('{'); });
+        assert.equal(result.status, 400);
+        assert.equal(result.headers['x-invalid'], 'json');
+        assert.deepEqual(events, []);
+    });
+    test('includes end handlers in the upload deadline', async () => {
+        const app = createTestApp(1024, 40);
+        app.onRequestBodyEnd(async () => { await new Promise(() => { }); });
+        app.post('/', async (_req, res) => { await res.send('ok'); });
+        const result = await upload(app, request => { request.end(); });
+        assert.equal(result.status, 408);
+    });
+    test('preserves an end handler error response', async () => {
+        const app = createTestApp();
+        app.onRequestBodyEnd(async () => {
+            throw new HttpError({ statusCode: 422, body: 'Incomplete document' });
+        });
+        app.post('/', async (_req, res) => { await res.send('ok'); });
+        const result = await upload(app, request => { request.end(); });
+        assert.equal(result.status, 422);
+        assert.equal(result.text, 'Incomplete document');
+    });
+    test('skips end handlers after a body reader fails', async () => {
+        const app = createTestApp();
+        let ended = false;
+        app.onRequestBody(async () => { throw new HttpError(400, 'Invalid'); });
+        app.onRequestBodyEnd(async () => { ended = true; });
+        app.post('/', async (_req, res) => { await res.send('ok'); });
+        const result = await upload(app, request => { request.end('bad'); });
+        assert.equal(result.status, 400);
+        assert.equal(ended, false);
+    });
+});
+suite('Middleware response priority', () => {
+    for (const outcome of ['return', 'throw', 'continue', 'body']) {
+        test(`retains reader failure until middleware ${outcome}`, async () => {
+            const app = createTestApp();
+            const failed = deferred();
+            const entered = deferred();
+            let later = false;
+            let errors = 0;
+            let signalAborted = false;
+            app.onRequestBody(async () => {
+                failed.resolve();
+                throw new HttpError(422, 'Invalid upload');
+            });
+            app.use(async (req) => {
+                entered.resolve();
+                await failed.promise;
+                await new Promise(resolve => setImmediate(resolve));
+                signalAborted = req.signal.aborted;
+                if (outcome === 'throw')
+                    throw new HttpError(401, 'Authentication');
+                if (outcome === 'return') {
+                    return { statusCode: 401, body: 'Authentication' };
+                }
+                if (outcome === 'body') {
+                    // Access alone establishes priority, even if the error is caught.
+                    try {
+                        await req.body;
+                    }
+                    catch { }
+                    return { statusCode: 401, body: 'Too late' };
+                }
+            });
+            app.use(async () => {
+                later = true;
+                return { headers: { set: { 'X-Later': 'yes' } } };
+            });
+            app.onError(async () => { errors++; });
+            app.post('/', async (_req, res) => { await res.send('route'); });
+            const result = await upload(app, async (request) => {
+                request.flushHeaders();
+                await entered.promise;
+                request.write('bad');
+            });
+            const auth = outcome === 'return' || outcome === 'throw';
+            assert.equal(signalAborted, false);
+            assert.equal(result.status, auth ? 401 : 422);
+            assert.equal(errors, outcome === 'return' ? 0 : 1);
+            assert.equal(later, outcome === 'continue');
+        });
+    }
+    test('ignores a late result after first body access', async () => {
+        const app = createTestApp();
+        const entered = deferred();
+        const release = deferred();
+        const finished = deferred();
+        let calls = 0;
+        app.onRequestBody(async () => { throw new HttpError(422, 'Invalid'); });
+        app.use(async (req) => {
+            void req.body;
+            entered.resolve();
+            await release.promise;
+            finished.resolve();
+            return { statusCode: 401, body: 'Late',
+                headers: { set: { 'X-Late': 'yes' } } };
+        });
+        app.onError(async () => { calls++; });
+        app.post('/', async (_req, res) => { await res.send('route'); });
+        const result = await upload(app, async (request) => {
+            request.flushHeaders();
+            await entered.promise;
+            request.write('bad');
+        });
+        release.resolve();
+        await finished.promise;
+        assert.equal(result.status, 422);
+        assert.equal(result.headers['x-late'], undefined);
+        assert.equal(calls, 1);
+    });
+    test('applies header operations and warns about ambiguous results', async (t) => {
+        const warnings = [];
+        t.mock.method(console, 'warn', (...args) => warnings.push(args));
+        const app = createTestApp();
+        app.use(() => ({ headers: { set: { 'X-Order': 'initial' } } }));
+        app.use(() => ({ body: 'ignored' }));
+        app.use(() => ({ statusCode: 200, json: { ok: true }, headers: {
+                remove: ['X-Order'], set: { 'X-Order': ['set'] },
+                add: { 'X-Order': ['add'] },
+            } }));
+        app.post('/', async () => { assert.fail('route must be skipped'); });
+        const result = await upload(app, request => request.flushHeaders());
+        assert.equal(result.headers['x-order'], 'set, add');
+        assert.deepEqual(JSON.parse(result.text), { ok: true });
+        assert.equal(warnings.length, 1);
+    });
+    test('renders HttpError descriptions through the error chain', async (t) => {
+        const warnings = [];
+        t.mock.method(console, 'warn', (...args) => warnings.push(args));
+        const app = createTestApp();
+        let calls = 0;
+        app.use(() => { throw new HttpError({ statusCode: 201, json: null }); });
+        app.onError(async () => { calls++; });
+        app.post('/', async () => { assert.fail('route must be skipped'); });
+        const result = await upload(app, request => request.flushHeaders());
+        assert.equal(result.status, 201);
+        assert.equal(result.text, 'null');
+        assert.equal(calls, 1);
+        assert.equal(warnings.length, 1);
+    });
+});
+suite('Middleware upload cancellation', () => {
+    test('a successful terminal result cancels in-flight readers', async () => {
+        const app = createTestApp();
+        const entered = deferred();
+        const release = deferred();
+        const finished = deferred();
+        let later = false;
+        let aborted = false;
+        app.onRequestBody(async (_chunk, req, ...extra) => {
+            assert.equal(extra.length, 0);
+            entered.resolve();
+            await release.promise;
+            aborted = req.signal.aborted;
+            finished.resolve();
+        });
+        app.onRequestBody(async () => { later = true; });
+        app.use(async () => {
+            await entered.promise;
+            return { statusCode: 200, body: 'Cached' };
+        });
+        app.post('/', async () => { assert.fail('route must be skipped'); });
+        const result = await upload(app, request => { request.write('chunk'); });
+        release.resolve();
+        await finished.promise;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(result.status, 200);
+        assert.equal(result.text, 'Cached');
+        assert.equal(result.headers.connection, 'close');
+        assert.equal(aborted, true);
+        assert.equal(later, false);
+    });
+    test('late access from completed middleware cannot move the boundary', async () => {
+        const app = createTestApp();
+        const failed = deferred();
+        let lateAccess;
+        app.onRequestBody(async () => {
+            failed.resolve();
+            throw new HttpError(422, 'Invalid');
+        });
+        app.use(req => { lateAccess = () => { void req.body; }; });
+        app.use(async (req) => {
+            await failed.promise;
+            await new Promise(resolve => setImmediate(resolve));
+            lateAccess();
+            assert.equal(req.signal.aborted, false);
+            return { statusCode: 401, body: 'Authentication' };
+        });
+        app.post('/', async () => { assert.fail('route must be skipped'); });
+        const result = await upload(app, request => { request.end('bad'); });
+        assert.equal(result.status, 401);
+    });
+    test('warns about HttpError content without an explicit status', async (t) => {
+        const warnings = [];
+        t.mock.method(console, 'warn', (...args) => warnings.push(args));
+        const app = createTestApp();
+        app.use(() => { throw new HttpError({ body: 'Explicit error' }); });
+        app.post('/', async () => { assert.fail('route must be skipped'); });
+        const result = await upload(app, request => request.flushHeaders());
+        assert.equal(result.status, 500);
+        assert.equal(result.text, 'Explicit error');
+        assert.equal(warnings.length, 1);
     });
 });
 //# sourceMappingURL=request-body.test.js.map

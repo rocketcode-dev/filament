@@ -1,14 +1,14 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { HttpError } from './errors.js';
 /** Owns one upload and its cancellation, independently of middleware. */
 export class RequestBody {
     incoming;
     body;
+    bodyError;
     cleanup = () => { };
     controller = new AbortController();
     failure;
-    readerContext = new AsyncLocalStorage();
-    readerResponded = false;
+    interruption;
+    prioritized = false;
     reject;
     resolve;
     settled = false;
@@ -18,22 +18,29 @@ export class RequestBody {
             this.resolve = resolve;
             this.reject = reject;
         });
+        this.interruption = new Promise((_resolve, reject) => {
+            this.controller.signal.addEventListener('abort', () => {
+                reject(this.controller.signal.reason);
+            }, { once: true });
+        });
+        void this.interruption.catch(() => { });
         this.failure = this.body.then(() => new Promise(() => { }));
         // Uploads can fail before application code awaits either promise.
         void this.body.catch(() => { });
         void this.failure.catch(() => { });
     }
     cancel(error = new HttpError(400, 'Request body canceled')) {
-        if (!this.settled) {
-            this.settled = true;
-            this.cleanup();
-            this.incoming.pause();
-            this.reject(error);
-        }
+        this.stop(error);
         if (!this.controller.signal.aborted)
             this.controller.abort(error);
     }
-    start(req, res, readers, limit, timeout, capture) {
+    prioritize() {
+        this.prioritized = true;
+        if (this.bodyError && !this.controller.signal.aborted) {
+            this.controller.abort(this.bodyError);
+        }
+    }
+    start(req, readers, endHandlers, limit, timeout, capture) {
         /* Stream callbacks serialise reader work and release retained data on
          * failure. Pausing during readers lets the stream apply backpressure. */
         const chunks = [];
@@ -41,12 +48,9 @@ export class RequestBody {
         let processing = Promise.resolve();
         const fail = (error) => {
             chunks.length = 0;
-            this.cancel(error instanceof Error ? error : new Error(String(error)));
+            this.stop(error instanceof Error ? error : new Error(String(error)));
         };
         const aborted = () => {
-            // A reader can finish its own response before throwing its chosen error.
-            if (this.readerResponded && res.closed)
-                return;
             fail(new HttpError(400, 'Incomplete body'));
         };
         const data = (chunk) => {
@@ -58,19 +62,29 @@ export class RequestBody {
                 length += chunk.length;
                 for (const reader of readers) {
                     this.controller.signal.throwIfAborted();
-                    await this.readerContext.run(true, () => reader(chunk, req, res));
-                    if (res.closed) {
-                        throw new HttpError(400, 'Request body canceled');
-                    }
+                    if (this.settled)
+                        return;
+                    await reader(chunk, req);
                 }
                 this.controller.signal.throwIfAborted();
+                if (this.settled)
+                    return;
                 chunks.push(chunk);
                 this.incoming.resume();
             })();
             void processing.catch(fail);
         };
         const end = () => {
-            void processing.then(() => {
+            void processing.then(async () => {
+                if (this.settled)
+                    return;
+                for (const handler of endHandlers) {
+                    this.controller.signal.throwIfAborted();
+                    if (this.settled)
+                        return;
+                    await handler(req);
+                }
+                this.controller.signal.throwIfAborted();
                 if (this.settled)
                     return;
                 const body = Buffer.concat(chunks, length);
@@ -88,6 +102,7 @@ export class RequestBody {
         }, timeout);
         timer.unref();
         this.cleanup = () => {
+            chunks.length = 0;
             clearTimeout(timer);
             this.incoming.off('aborted', aborted);
             this.incoming.off('data', data);
@@ -107,6 +122,17 @@ export class RequestBody {
         this.incoming.on('end', end);
         if (this.incoming.readableEnded)
             end();
+    }
+    stop(error) {
+        if (this.settled)
+            return;
+        this.bodyError = error;
+        this.settled = true;
+        this.cleanup();
+        this.incoming.pause();
+        this.reject(error);
+        if (this.prioritized)
+            this.controller.abort(error);
     }
 }
 //# sourceMappingURL=request-body.js.map

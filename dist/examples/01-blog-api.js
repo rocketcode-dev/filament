@@ -21,38 +21,34 @@ const posts = new Map([
     [2, { id: 2, title: 'Advanced Metadata Patterns', content: 'Deep dive...', authorId: 2 }],
 ]);
 // Authentication middleware
-app.use(async (req, res) => {
+app.use(async (req) => {
     if (req.endpointMeta.requiresAuth) {
         let token = req.headers.get('authorization');
         if (Array.isArray(token)) {
             token = token[0];
         }
         if (!token) {
-            res.status(401).json({ error: 'Authentication required' });
-            return;
+            return { statusCode: 401, json: { error: 'Authentication required' } };
         }
         const user = users.get(token);
         if (!user) {
-            res.status(401).json({ error: 'Invalid token' });
-            return;
+            return { statusCode: 401, json: { error: 'Invalid token' } };
         }
         // Attach user to request (in real app, extend Request type)
         req.user = user;
     }
 });
 // Role-based authorization middleware
-app.use(async (req, res) => {
+app.use(async (req) => {
     const requiredRole = req.endpointMeta.role;
     if (requiredRole) {
         const user = req.user;
         if (!user) {
-            res.status(401).json({ error: 'Authentication required' });
-            return;
+            return { statusCode: 401, json: { error: 'Authentication required' } };
         }
         const roleHierarchy = { viewer: 1, editor: 2, admin: 3 };
         if (roleHierarchy[user.role] < roleHierarchy[requiredRole]) {
-            res.status(403).json({ error: 'Insufficient permissions' });
-            return;
+            return { statusCode: 403, json: { error: 'Insufficient permissions' } };
         }
     }
 });

@@ -18,6 +18,8 @@ directly, so a separate build is unnecessary while exploring them.
 - [9. OAuth Client Credentials](#9-oauth-client-credentials)
 - [10. Streaming Ozymandias](#10-streaming-ozymandias)
 - [11. Disconnect-aware Stream](#11-disconnect-aware-stream)
+- [12. Upload Checksum](#12-upload-checksum)
+- [13. UTF-8 Validation](#13-utf-8-validation)
 - [Common Patterns](#common-patterns)
 - [Best Practices](#best-practices)
 
@@ -486,6 +488,45 @@ any subsequent response method from starting native I/O.
 
 ---
 
+## 12. Upload Checksum
+
+Source: `12-upload-checksum.ts`
+
+```bash
+npx tsx examples/12-upload-checksum.ts --port 3012
+curl --data-binary @package.json http://127.0.0.1:3012/checksum
+```
+
+`POST /checksum` returns a SHA-256 checksum and byte count. The body reader
+updates a request-local hash for each chunk; `onRequestBodyEnd` finalises it,
+including for empty uploads. The handler awaits `req.body` before responding.
+Uses Node's built-in crypto
+module with no additional dependencies.
+
+Filament still buffers the body: incremental hashing does not make uploads
+constant-memory. Both reader examples limit uploads to 2 MiB.
+
+---
+
+## 13. UTF-8 Validation
+
+Source: `13-utf8-validation.ts`
+
+```bash
+npx tsx examples/13-utf8-validation.ts --port 3013
+curl --data-binary @README.md http://127.0.0.1:3013/validate-utf8
+printf '\377' | curl --data-binary @- http://127.0.0.1:3013/validate-utf8
+```
+
+`POST /validate-utf8` returns `{ "valid": true, "bytes": ... }`, or 400 for
+invalid UTF-8. A request-local fatal `TextDecoder` preserves partial characters
+between chunks and rejects malformed sequences during upload. `onRequestBodyEnd`
+flushes the decoder to reject truncated final
+characters before `req.body` resolves. Empty uploads are valid; an initial UTF-8
+BOM is accepted.
+
+---
+
 ## Common Patterns
 
 ### 1. Conditional Middleware
@@ -501,9 +542,9 @@ app.use(async (req) => {
 ```
 
 Middleware advances automatically when it returns. To stop later middleware,
-the route handler, and response transformers, call `json()`, `send()`, or
-`end()`. A terminal middleware owns that final representation; finalizers still
-run.
+the route handler, and response transformers, return a response description
+with an explicit `statusCode`. Finalisers still run. See the
+[middleware contract](../docs/middleware.md).
 
 ### 2. Metadata-Driven Headers
 

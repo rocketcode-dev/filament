@@ -32,8 +32,8 @@ arrays and other values replace their defaults.
 All middleware runs in registration order. Each middleware is expected to
 inspect
 `req.endpointMeta` and bows out when its policy does not apply. Returning with
-an open response advances automatically; `send()`, `json()`, or `end()` makes
-that middleware terminal.
+no status in its result advances automatically; a supplied `statusCode` makes
+that middleware terminal. See the [middleware contract](middleware.md).
 
 Request context is a mutable, request-local overlay on immutable endpoint rules.
 Policies that need the effective value of an overlapping setting can

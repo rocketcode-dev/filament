@@ -1,7 +1,9 @@
+import assert from 'node:assert/strict';
 import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -11,7 +13,7 @@ import TestBattery from 'test-battery';
 
 type SuiteEnum = 'all' | 'none' |
   'blog'|'performance'|'observability'|'content-negotiation'|
-  'oauth'|'streaming'|'disconnect';
+  'oauth'|'streaming'|'disconnect'|'readers';
 const DO_SUITE: SuiteEnum = 'all';
 function doSuite(suiteName:SuiteEnum, suite:test.SuiteFn) {
   if (DO_SUITE === 'none') {
@@ -86,6 +88,14 @@ const examples = {
   streaming: {
     name: 'Streaming Ozymandias',
     source: 'examples/10-streaming-ozymandias.ts',
+  },
+  checksum: {
+    name: 'Upload checksum',
+    source: 'examples/12-upload-checksum.ts',
+  },
+  utf8: {
+    name: 'UTF-8 validation',
+    source: 'examples/13-utf8-validation.ts',
   },
   disconnect: {
     name: 'Disconnect-aware stream',
@@ -319,6 +329,34 @@ function testCompilation(example: Example): void {
         ? `should compile without diagnostics:\n${result.diagnostics}`
         : 'should compile without diagnostics',
     ).value(result.status).value(0).equal;
+  });
+}
+
+async function uploadChunks(
+  url: string, chunks: Buffer[],
+): Promise<{ status: number; json: any }> {
+  return new Promise((resolveUpload, rejectUpload) => {
+    const request = httpRequest(url, { method: 'POST' }, response => {
+      const received: Buffer[] = [];
+      response.on('data', chunk => received.push(chunk));
+      response.on('error', rejectUpload);
+      response.on('end', () => resolveUpload({
+        status: response.statusCode!,
+        json: JSON.parse(Buffer.concat(received).toString()),
+      }));
+    });
+    request.on('error', rejectUpload);
+    // Separate writes in time to exercise incremental body processing.
+    let index = 0;
+    const send = () => {
+      if (index === chunks.length) {
+        request.end();
+        return;
+      }
+      request.write(chunks[index++]);
+      setTimeout(send, 20);
+    };
+    send();
   });
 }
 
@@ -731,6 +769,59 @@ suite('Documented examples', () => {
             ending: text.trim().endsWith('The lone and level sands stretch far away.”'),
           }).value({ lines: 14, opening: true, ending: true }).deepEqual;
       }, ['--interval', '10']);
+    });
+  }));
+
+  suite('Body readers', doSuite('readers', () => {
+    testCompilation(examples.checksum);
+    testCompilation(examples.utf8);
+
+    test('checksums binary, empty, and concurrent uploads', async () => {
+      await withExample(examples.checksum, async (_request, baseUrl) => {
+        const bodies = [
+          Buffer.alloc(0),
+          Buffer.from([0, 255, 128, 1]),
+          Buffer.from('Hello, world!'),
+        ];
+        await Promise.all(bodies.map(async body => {
+          const result = await uploadChunks(`${baseUrl}/checksum`, [
+            body.subarray(0, 2), body.subarray(2),
+          ]);
+          assert.equal(result.status, 200);
+          assert.deepEqual(result.json, {
+            algorithm: 'sha256',
+            bytes: body.length,
+            checksum: createHash('sha256').update(body).digest('hex'),
+          });
+        }));
+      });
+    });
+
+    test('validates UTF-8 across chunks and at EOF', async () => {
+      await withExample(examples.utf8, async (_request, baseUrl) => {
+        const url = `${baseUrl}/validate-utf8`;
+        const text = Buffer.from('café 🌍');
+        const valid = await uploadChunks(url, Array.from(text, byte =>
+          Buffer.from([byte])));
+        assert.equal(valid.status, 200);
+        assert.deepEqual(valid.json, { valid: true, bytes: text.length });
+
+        // Reject stray continuations, overlong encodings, surrogates,
+        // out-of-range code points, and incomplete final characters.
+        for (const bytes of [
+          [0x80], [0xc0, 0xaf], [0xed, 0xa0, 0x80],
+          [0xf4, 0x90, 0x80, 0x80], [0xe2, 0x82],
+        ]) {
+          const result = await uploadChunks(url, [Buffer.from(bytes)]);
+          assert.equal(result.status, 400);
+        }
+        const results = await Promise.all([
+          uploadChunks(url, []),
+          uploadChunks(url, [Buffer.from([0xef, 0xbb, 0xbf])]),
+          uploadChunks(url, [Buffer.from('Another request')]),
+        ]);
+        for (const result of results) assert.equal(result.status, 200);
+      });
     });
   }));
 

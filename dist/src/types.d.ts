@@ -219,9 +219,12 @@ export interface Request<T extends FrameworkMeta = FrameworkMeta, C extends Cont
     query: Record<string, string | string[]>;
     /** HTTP request headers */
     headers: Headers;
-    /** Shared, eager body read; resolves after all chunk readers complete. */
+    /**
+     * Shared eager read. First access yields middleware priority to readers,
+     * even when the promise is saved without awaiting it.
+     */
     readonly body: Promise<Buffer>;
-    /** Aborted on body failure, early completion, or client disconnect. */
+    /** Aborted on prioritised body failure, early completion, or disconnect. */
     readonly signal: AbortSignal;
     /** Endpoint-specific metadata merged with default metadata */
     endpointMeta: Readonly<T>;
@@ -234,10 +237,27 @@ export interface Request<T extends FrameworkMeta = FrameworkMeta, C extends Cont
     /** @internal Request start timestamp in milliseconds */
     _startTime?: number;
 }
+/** Header changes are applied in remove, set, add order. */
+export interface ResponseHeaders {
+    remove?: string[];
+    set?: Record<string, string | string[]>;
+    add?: Record<string, string | string[]>;
+}
+/** A response instruction; statusCode makes middleware results terminal. */
+export type ResponseDescription = {
+    headers?: ResponseHeaders;
+    statusCode?: number;
+} & ({
+    body?: Buffer | string;
+    json?: never;
+} | {
+    body?: never;
+    json?: unknown;
+});
+/** Middleware returns instructions; it never owns the response object. */
+export type Middleware<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (req: Request<T, C>) => void | ResponseDescription | Promise<void | ResponseDescription>;
 /**
- * Request handler function type for routes and middleware. Global middleware
- * advances automatically when it returns with an open response. Closing the
- * response skips the remaining middleware, route handler, and transformers.
+ * Request handler function type for routes.
  *
  * @template T - The application metadata type
  * @template C - The request context type
@@ -257,10 +277,17 @@ export type AsyncRequestHandler<T extends FrameworkMeta = FrameworkMeta, C exten
 /**
  * An ordered chunk listener. Filament owns consumption and buffering.
  * Readers run before authentication may complete. Do not mutate chunks,
- * await req.body, or send successful responses from a reader.
- * A rejection stops the upload and enters the error flow.
+ * await req.body, or access the response from a reader.
+ * A rejection stops the upload; body-access priority controls the error flow.
  */
-export type RequestBodyReader<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (chunk: Buffer, req: Request<T, C>, res: Response) => Promise<void>;
+export type RequestBodyReader<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (chunk: Buffer, req: Request<T, C>) => Promise<void>;
+/**
+ * An ordered EOF listener, called after all body readers, even for empty
+ * bodies. Completion is part of req.body and the upload deadline. Throw to
+ * reject the body. Do not await req.body here.
+ * Like body readers, listeners may run before authentication completes.
+ */
+export type RequestBodyEndHandler<T extends FrameworkMeta = FrameworkMeta, C extends ContextMeta = ContextMeta> = (req: Request<T, C>) => Promise<void>;
 /**
  * Error handler function type for handling exceptions in request processing.
  * Returning with an open response advances to the next registered error

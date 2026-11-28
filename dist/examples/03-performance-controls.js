@@ -22,7 +22,7 @@ const rateLimitStore = new Map();
 // Simple in-memory cache
 const cacheStore = new Map();
 // Rate limiting middleware
-app.use(async (req, res) => {
+app.use(async (req) => {
     const { requests, window, strategy } = req.endpointMeta.rateLimit;
     // Use IP or a header as identifier (simplified)
     const identifier = req.headers.get('x-client-id') || 'anonymous';
@@ -39,42 +39,38 @@ app.use(async (req, res) => {
         rateLimitStore.set(key, bucket);
     }
     bucket.count++;
-    // Add rate limit headers
-    res.headers.set('X-RateLimit-Limit', requests.toString());
-    res.headers.set('X-RateLimit-Remaining', Math.max(0, requests - bucket.count).toString());
-    res.headers.set('X-RateLimit-Reset', Math.floor(bucket.resetAt / 1000).toString());
+    const headers = {
+        'X-RateLimit-Limit': requests.toString(),
+        'X-RateLimit-Remaining': Math.max(0, requests - bucket.count).toString(),
+        'X-RateLimit-Reset': Math.floor(bucket.resetAt / 1000).toString(),
+    };
     if (bucket.count > requests) {
         const retryAfter = Math.ceil((bucket.resetAt - now) / 1000);
-        res.headers.set('Retry-After', retryAfter.toString());
-        res.status(429).json({
-            error: 'Rate limit exceeded',
-            retryAfter,
-        });
-        return;
+        headers['Retry-After'] = retryAfter.toString();
+        return {
+            headers: { set: headers }, statusCode: 429,
+            json: { error: 'Rate limit exceeded', retryAfter },
+        };
     }
+    return { headers: { set: headers } };
 });
 function getCacheKey(req) {
     return req.endpointMeta.cache.key || `${req.method}:${req.path}`;
 }
 // Cache middleware (check before handler)
-app.use(async (req, res) => {
+app.use(async (req) => {
     if (!req.endpointMeta.cache.enabled) {
         return;
     }
     const cacheKey = getCacheKey(req);
     const cached = cacheStore.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) {
-        res.headers.set('X-Cache', 'HIT');
-        res.json(cached.data);
-        return;
+        return {
+            statusCode: 200, headers: { set: { 'X-Cache': 'HIT' } },
+            json: cached.data,
+        };
     }
-    res.headers.set('X-Cache', 'MISS');
-});
-// Cature body for caching
-app.use(async (req, res) => {
-    if (req.endpointMeta.cache.enabled) {
-        res.streaming = false;
-    }
+    return { headers: { set: { 'X-Cache': 'MISS' } } };
 });
 // Endpoints with different performance characteristics
 // High-frequency, cacheable endpoint

@@ -65,11 +65,12 @@ supports the same five convenience methods as the application, and its
 ## Middleware Registration
 
 ```typescript
-app.use(middleware: AsyncRequestHandler<T, C>): void
+app.use(middleware: Middleware<T, C>): void
 ```
 
 Middleware is application-wide by design. Use `req.endpointMeta` inside the
 middleware to decide whether its behaviour applies to the matched endpoint.
+Middleware returns instructions; see the [middleware contract](middleware.md).
 
 ## Request Context Lookup
 
@@ -84,38 +85,28 @@ first, then immutable `req.endpointMeta`. It returns `unknown`; an explicitly
 present context value—including `undefined`, `null`, or `false`—takes
 precedence.
 
-## Request Body Readers
+## Request Body Readers and End Handlers
 
 ```typescript
 app.onRequestBody(reader: RequestBodyReader<T, C>): void
+app.onRequestBodyEnd(handler: RequestBodyEndHandler<T, C>): void
 
 type RequestBodyReader<T, C> = (
   chunk: Buffer,
   req: Request<T, C>,
-  res: Response,
+) => Promise<void>;
+
+type RequestBodyEndHandler<T, C> = (
+  req: Request<T, C>,
 ) => Promise<void>;
 ```
 
-Filament eagerly reads and buffers the body while middleware runs. For each
-chunk, readers run sequentially in registration order before buffering. Readers
-do not consume the stream, must not mutate chunks, and must not await
-`req.body` or send successful responses. No reader is called for an empty body.
-The shared, read-only `req.body` promise resolves to the complete buffer after
-all readers finish, or rejects with the reader's error. A rejection stops later
-reader calls and prevents subsequent middleware and route execution.
-
-A reader may close its own error response before rejecting. Otherwise, throw
-`new HttpError(status, message, headers)` to let error handlers respond. The
-optional headers argument accepts a record or a name/value tuple; the error's
-`headers` property is a mutable `Headers` instance. The default handler copies
-these headers to its response. Custom error handlers must apply any headers
-they need themselves.
-
-`req.signal` aborts on body failure, early termination, or disconnect. Pass it
-to cancellable operations; executing application code must cooperate with
-cancellation. Successful response writes wait for body validation, while error
-responses can terminate an upload immediately. See the
-[reader and middleware security guidance](request-lifecycle.md#body-readers).
+Filament reads eagerly alongside middleware. Ordered readers inspect chunks
+before buffering; ordered EOF handlers finalise validation, even for empty
+bodies. Both share the upload deadline and may run before authentication.
+Neither receives `res` or may await `req.body`. Throw `HttpError` to reject
+input. First middleware access to `req.body` yields priority to body failures;
+see the [middleware contract](middleware.md) for cancellation and precedence.
 
 ## Post-Request Handlers
 

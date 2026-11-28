@@ -46,6 +46,7 @@ export class Application {
     bodyReaders = [];
     routes = [];
     middlewares = [];
+    bodyEndHandlers = [];
     errorHandlers = [];
     finalizers = [];
     transformers = [];
@@ -152,6 +153,10 @@ export class Application {
     onRequestBody(reader) {
         this.bodyReaders.push(reader);
     }
+    /** Register an asynchronous listener after all incoming body chunks. */
+    onRequestBodyEnd(handler) {
+        this.bodyEndHandlers.push(handler);
+    }
     /**
      * Register error handler
      */
@@ -173,21 +178,78 @@ export class Application {
     /**
      * Execute middleware chain
      */
-    async executeMiddlewareChain(req, res, middlewares, observer, body) {
+    async executeMiddlewareChain(req, res, middlewares, observer, body, onTerminal) {
         for (const [index, middleware] of middlewares.entries()) {
             if (res.closed)
                 return false;
+            // Each invocation owns its body-access boundary until it finishes.
+            let active = true;
+            const middlewareRequest = new Proxy(req, {
+                get(target, property, receiver) {
+                    if (property === 'body') {
+                        if (active)
+                            body.prioritize();
+                        return body.body;
+                    }
+                    return Reflect.get(target, property, receiver);
+                },
+            });
             try {
                 req.signal.throwIfAborted();
-                await Promise.race([middleware(req, res), body.failure]);
+                // Retain upload errors until body access; always honor disconnects.
+                const result = await Promise.race([
+                    Promise.resolve().then(() => middleware(middlewareRequest)),
+                    body.interruption,
+                ]);
+                req.signal.throwIfAborted();
+                if (result) {
+                    if (result.statusCode !== undefined) {
+                        if (result.statusCode >= 400) {
+                            console.warn('Middleware returned a failure status code');
+                        }
+                        onTerminal();
+                        body.cancel();
+                        await this.applyResponse(result, res);
+                        return false;
+                    }
+                    await this.applyResponse(result, res);
+                }
             }
             finally {
+                active = false;
                 observer.policyEnded('middleware', registeredPolicyName(middleware, 'middleware', index), res);
             }
             if (res.closed)
                 return false;
         }
         return !res.closed;
+    }
+    /** Apply instructions only after the coordinator accepts their owner. */
+    async applyResponse(result, res) {
+        for (const name of result.headers?.remove ?? [])
+            res.headers.remove(name);
+        for (const [name, value] of Object.entries(result.headers?.set ?? {})) {
+            res.headers.set(name, value);
+        }
+        for (const [name, value] of Object.entries(result.headers?.add ?? {})) {
+            res.headers.add(name, value);
+        }
+        const hasContent = 'body' in result || 'json' in result;
+        if (result.statusCode !== undefined)
+            res.statusCode = result.statusCode;
+        if ('json' in result) {
+            res.headers.set('Content-Type', 'application/json');
+            res.body = JSON.stringify(result.json) ?? 'undefined';
+        }
+        else if (result.body !== undefined) {
+            res.body = result.body;
+        }
+        if (result.statusCode === undefined) {
+            if (hasContent)
+                console.warn('Response content requires a status code');
+            return;
+        }
+        await res.end();
     }
     /**
      * Execute error handlers
@@ -209,6 +271,12 @@ export class Application {
                 const message = statusCode < 500
                     ? error.message
                     : 'Internal Server Error';
+                if (error instanceof HttpError && error.response) {
+                    await this.applyResponse({
+                        ...error.response, statusCode,
+                    }, res);
+                    return;
+                }
                 res.status(statusCode);
                 if (error instanceof HttpError) {
                     res.headers.addMany(error.headers.headerPairs.map(pair => [pair[0], pair[1]]));
@@ -221,7 +289,20 @@ export class Application {
                 observer.policyEnded('error', 'default', res);
             }
         };
+        const warnError = (error) => {
+            if (!(error instanceof HttpError))
+                return;
+            if (error.statusCode < 400) {
+                console.warn('HttpError thrown with a success status code');
+            }
+            const result = error.response;
+            if (result && result.statusCode === undefined &&
+                ('body' in result || 'json' in result)) {
+                console.warn('Response content requires a status code');
+            }
+        };
         let currentError = err;
+        warnError(currentError);
         if (responseHasEscaped()) {
             logLateError(currentError);
             return;
@@ -235,6 +316,7 @@ export class Application {
                 currentError = caught instanceof Error
                     ? caught
                     : new Error(String(caught));
+                warnError(currentError);
                 replacementThrown = true;
             }
             finally {
@@ -290,6 +372,7 @@ export class Application {
         const startTime = Date.now();
         const body = new RequestBody(nodeReq);
         let handlingError = false;
+        let middlewareResponded = false;
         const method = (nodeReq.method || 'GET').toUpperCase();
         let path = nodeReq.url?.split('?', 1)[0] || '/';
         const query = Object.create(null);
@@ -326,8 +409,11 @@ export class Application {
         });
         // Create a base request before routing so routing failures can use the
         // standard error and finalizer flow.
-        let req = {
-            body: body.body,
+        const req = {
+            get body() {
+                body.prioritize();
+                return body.body;
+            },
             signal: body.controller.signal,
             method,
             path,
@@ -343,7 +429,7 @@ export class Application {
             hasTransformers: !!this.transformers.length,
             signal: req.signal,
             beforeSend: () => {
-                if (handlingError || res.disconnected)
+                if (handlingError || res.disconnected || middlewareResponded)
                     return;
                 if (res.statusCode >= 400) {
                     closeUploadConnection();
@@ -365,15 +451,7 @@ export class Application {
                 res.headers.set('Connection', 'close');
             // Node closes non-keep-alive connections after flushing the response.
         };
-        res.once('send', () => {
-            if (body.readerContext.getStore())
-                body.readerResponded = true;
-        });
         res.once('end', () => {
-            if (body.readerContext.getStore()) {
-                body.readerResponded = true;
-                return;
-            }
             if (!body.settled && !nodeReq.complete) {
                 body.cancel();
                 closeUploadConnection();
@@ -398,18 +476,19 @@ export class Application {
             if (!matchedRoute) {
                 throw new HttpError(404, 'Not Found');
             }
-            req = {
-                ...req,
-                params,
-                endpointMeta: matchedRoute.meta,
-            };
+            req.params = params;
+            req.endpointMeta = matchedRoute.meta;
             observer.configure(matchedRoute.meta.application.observability, requestOrigin(nodeReq, matchedRoute.meta.application.observability?.trustedProxies), parsedUrl?.search ?? '', res);
-            body.start(req, res, this.bodyReaders, matchedRoute.meta.application.maxRequestSize, matchedRoute.meta.application.requestBodyTimeout ?? 30_000, value => observer.captureRequestBody(value));
+            body.start(req, this.bodyReaders, this.bodyEndHandlers, matchedRoute.meta.application.maxRequestSize, matchedRoute.meta.application.requestBodyTimeout ?? 30_000, value => observer.captureRequestBody(value));
             observer.finishSystem(res);
             // Execute middleware chain
-            const shouldContinue = await this.executeMiddlewareChain(req, res, this.middlewares, observer, body);
+            const shouldContinue = await this.executeMiddlewareChain(req, res, this.middlewares, observer, body, () => {
+                middlewareResponded = true;
+                closeUploadConnection();
+            });
             if (shouldContinue && !res.closed) {
                 try {
+                    body.prioritize();
                     req.signal.throwIfAborted();
                     await Promise.race([matchedRoute.handler(req, res), body.failure]);
                     await body.body;
@@ -425,9 +504,6 @@ export class Application {
                     await this.executeTransformers(req, res, observer);
                 }
             }
-            // A reader may send an error response before rejecting with its cause.
-            if (body.readerResponded)
-                await body.body;
             // make sure the response is over.
             await res.commit();
         }

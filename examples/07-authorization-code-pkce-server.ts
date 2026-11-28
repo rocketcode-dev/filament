@@ -34,16 +34,20 @@ const redirectUri = 'http://127.0.0.1/pkce/callback';
 
 // Apply bearer-token and scope validation only to routes whose metadata names
 // a required scope. OAuth protocol endpoints remain public.
-app.use(async (req, res) => {
+app.use(async (req) => {
   const requiredScope = req.endpointMeta.requiredScope;
   if (!requiredScope) {
     return;
   }
   const token = activeToken(req, tokens, requiredScope);
   if (!token) {
-    res.headers.set('WWW-Authenticate', `Bearer scope="${requiredScope}"`);
-    await res.status(401).json({ error: 'invalid_token' });
-    return;
+    return {
+      statusCode: 401,
+      headers: { set: {
+        'WWW-Authenticate': `Bearer scope="${requiredScope}"`,
+      } },
+      json: { error: 'invalid_token' },
+    };
   }
   req.context.accessToken = token;
 });

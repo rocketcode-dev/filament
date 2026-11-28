@@ -97,7 +97,7 @@ function toHTML(data: any[], title: string = 'Data'): string {
 }
 
 // Content negotiation middleware
-app.use(async (req, res) => {
+app.use(async (req) => {
   const acceptHeader = req.headers.get('accept') as string || '';
   const formatParam = req.query.format as string;
   const supportedFormats = req.endpointMeta.formats;

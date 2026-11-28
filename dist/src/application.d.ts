@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { AsyncRequestHandler, ContextMeta, ErrorHandler, Finalizer, FrameworkMeta, HttpMethod, RequestBodyReader, ResponseTransformer } from './types.js';
+import { AsyncRequestHandler, ContextMeta, ErrorHandler, Finalizer, FrameworkMeta, HttpMethod, Middleware, RequestBodyEndHandler, RequestBodyReader, ResponseTransformer } from './types.js';
 /**
  * Main Application class for Filament.
  *
@@ -37,6 +37,7 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
     private bodyReaders;
     private routes;
     private middlewares;
+    private bodyEndHandlers;
     private errorHandlers;
     private finalizers;
     private transformers;
@@ -61,9 +62,11 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
     /**
      * Register middleware
      */
-    use(handler: AsyncRequestHandler<T, C>): void;
+    use(handler: Middleware<T, C>): void;
     /** Register an asynchronous listener for each incoming body chunk. */
     onRequestBody(reader: RequestBodyReader<T, C>): void;
+    /** Register an asynchronous listener after all incoming body chunks. */
+    onRequestBodyEnd(handler: RequestBodyEndHandler<T, C>): void;
     /**
      * Register error handler
      */
@@ -80,6 +83,8 @@ export declare class Application<T extends FrameworkMeta, C extends ContextMeta 
      * Execute middleware chain
      */
     private executeMiddlewareChain;
+    /** Apply instructions only after the coordinator accepts their owner. */
+    private applyResponse;
     /**
      * Execute error handlers
      */

@@ -14,6 +14,7 @@ data between policies and handlers.
 
 - [Routing and endpoint rules](routing.md): defaults, overrides and request
   context
+- [Middleware contract](middleware.md): results, priority and cancellation
 - [Request lifecycle](request-lifecycle.md): processing stages, hooks and errors
 - [Responses and headers](responses.md): buffering, streaming and disconnects
 - [Observability](observability.md): collection settings, filtering and proxy

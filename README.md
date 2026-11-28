@@ -80,13 +80,16 @@ The normal path is middleware → route handler → buffered response transforme
 → commit → finalizers. These hooks let you affect each stage:
 
 - `app.onRequestBody()`: inspect incoming chunks with ordered async readers
+- `app.onRequestBodyEnd()`: finalise and validate input before the body resolves
 - `app.use()`: run policies in registration order before the route handler
 - `app.onTransform()`: change a buffered route response before it is sent
 - `app.onError()`: handle failures while the response can still be replaced
 - `app.onFinalize()`: observe the result and clean up after the commit attempt
 
-Returning from middleware continues the chain automatically. Calling `send()`,
-`json()` or `end()` there skips later middleware, the handler and transformers.
+Middleware returns response instructions. Results without `statusCode` continue;
+a supplied status skips later middleware, the handler and transformers, and
+cancels the upload. First access to `req.body` yields priority to reader errors;
+see the [middleware contract](docs/middleware.md).
 Streaming responses also skip transformers. Finalizers run on success, failure
 and disconnect; optional observations include request data and policy timings.
 

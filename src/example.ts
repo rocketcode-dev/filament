@@ -25,13 +25,12 @@ const defaultMeta: AppMeta = {
 const app = createApp<AppMeta>(defaultMeta, {});
 
 // Authentication middleware - inspects endpointMeta
-app.use(async (req, res) => {
+app.use(async (req) => {
   if (req.endpointMeta.requiresAuth) {
     const token = req.headers.get('authorization');
     
     if (!token) {
-      res.status(401).json({ error: 'Unauthorized - No token provided' });
-      return;
+      return { statusCode: 401, json: { error: 'Unauthorized - No token provided' } };
     }
     
     // In real app, validate token here
