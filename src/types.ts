@@ -31,6 +31,10 @@ interface BooleanObservabilityForStatus<B> {
 
 export type ObservabilityForStatus =
   BooleanObservabilityForStatus<boolean>;
+/**
+ * Field restrictions for ContextMeta.application.observability outcomes.
+ * Only false is accepted: request context can disable fields, not enable them.
+ */
 export type NegativeObservabilityForStatus =
   BooleanObservabilityForStatus<false>;
 
@@ -99,20 +103,18 @@ export interface ObservedResponseInfo {
 }
 
 export interface ObservedInfo {
-  /**
-   * Globally sortable transaction ID.
-   */
+  /** Globally sortable transaction ID. */
   requestId: string;
-  /**
-   * Time the transaction started, expressed as millis since the epoch
-   */
+  /** Time the transaction started, expressed as millis since the epoch */
   startTime: number;
   requestInfo?: ObservedRequestInfo;
   responseInfo?: ObservedResponseInfo;
   trace?: ObservedTraceEntry[];
 }
 
-/** A named permission overrides the fallback for unspecified names. */
+/**
+ * A named permission overrides the fallback for unspecified names.
+ */
 export interface ObservationPermissions<P = 'allow'|'deny'> {
   default?: P;
   permissions?: Record<string, P>;
@@ -143,6 +145,18 @@ export interface Observability {
   [statusCode: number]: ObservabilityForStatus | undefined;
 }
 
+/**
+ * Request-local restrictions for ContextMeta.application.observability.
+ * Middleware can progressively disable observability features permitted by
+ * endpoint metadata; these settings cannot enable collection or grant access.
+ *
+ * Set enabled to false to stop further collection and remove collected details.
+ * Set outcome fields to false to suppress them, or deny named headers, cookies,
+ * and query parameters through request and response filters. Success settings
+ * also apply to failures; failure and exact-status restrictions add to them.
+ * Keep earlier restrictions when updating context so later policies only
+ * tighten what earlier policies allowed.
+ */
 export interface NegativeObservability {
   request?: ObservationFilters<'deny'>;
   response?: ObservationFilters<'deny'>;
@@ -159,6 +173,7 @@ export interface NegativeObservability {
  * 
  * @example
  * ```typescript
+ * // Declare a typed request-local flag for middleware and handlers.
  * interface MyContext extends ContextMeta {
  *  includeWidget: true
  * }
@@ -180,6 +195,7 @@ export interface ContextMeta {
  * 
  * @example
  * ```typescript
+ * // Declare the authentication policy fields carried by endpoint metadata.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  *   roles: string[];
@@ -187,9 +203,7 @@ export interface ContextMeta {
  * ```
  */
 export interface FrameworkMeta {
-  /**
-   * @internal Reserved for framework use
-   */
+  /** @internal Reserved for framework use */
   _internal?: unknown;
   /** Framework-level behavior shared by endpoint metadata. */
   application: {
@@ -197,7 +211,9 @@ export interface FrameworkMeta {
      * Maximum buffered request body size, as bytes or a byte-size string.
      */
     maxRequestSize: number | string;
-    /** Total upload and reader deadline in milliseconds; defaults to 30000. */
+    /**
+     * Total upload and reader deadline in milliseconds; defaults to 30000.
+     */
     requestBodyTimeout?: number;
     /**
      * Information about the observability of an endpoint.
@@ -226,6 +242,7 @@ export type InitHeader =
  * 
  * @example
  * ```typescript
+ * // Read route parameters, query values, and the completed upload in a handler.
  * app.get('/users/:id', {}, async (req, res) => {
  *   console.log(req.params.id, req.query, await req.body);
  * });
@@ -264,14 +281,18 @@ export interface Request<
   _startTime?: number;
 }
 
-/** Header changes are applied in remove, set, add order. */
+/**
+ * Header changes are applied in remove, set, add order.
+ */
 export interface ResponseHeaders {
   remove?: string[];
   set?: Record<string, string | string[]>;
   add?: Record<string, string | string[]>;
 }
 
-/** A response instruction; statusCode makes middleware results terminal. */
+/**
+ * A response instruction; statusCode makes middleware results terminal.
+ */
 export type ResponseDescription = {
   headers?: ResponseHeaders;
   statusCode?: number;
@@ -280,7 +301,9 @@ export type ResponseDescription = {
   { body?: never; json?: unknown }
 );
 
-/** Middleware returns instructions; it never owns the response object. */
+/**
+ * Middleware returns instructions; it never owns the response object.
+ */
 export type Middleware<
   T extends FrameworkMeta = FrameworkMeta,
   C extends ContextMeta = ContextMeta,
@@ -297,6 +320,7 @@ export type Middleware<
  * 
  * @example
  * ```typescript
+ * // Use typed endpoint policy in a handler before producing its response.
  * const handler: AsyncRequestHandler<AppMeta> = async (req, res) => {
  *   if (req.endpointMeta.requiresAuth) {
  *     // check auth
@@ -350,6 +374,7 @@ export type RequestBodyEndHandler<
  * 
  * @example
  * ```typescript
+ * // Map validation failures to HTTP 400 and other errors to a server error.
  * app.onError(async (err, req, res) => {
  *   if (err instanceof ValidationError) {
  *     res.status(400).json({ error: err.message });
@@ -379,6 +404,7 @@ export type ErrorHandler<
  * 
  * @example
  * ```typescript
+ * // Log the completed request after its final response status is known.
  * app.onFinalize(async (req, res) => {
  *   console.log(`${req.method} ${req.path} - ${res.statusCode}`);
  * });
@@ -404,6 +430,7 @@ export type Finalizer<
  * 
  * @example
  * ```typescript
+ * // Add a timing header before the buffered response is committed.
  * app.onTransform(async (req, res) => {
  *   // Add timing header
  *   const duration = Date.now() - req._startTime!;

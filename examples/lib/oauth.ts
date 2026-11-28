@@ -1,3 +1,9 @@
+/**
+ * Shared server helpers for the OAuth examples.
+ * Keep form parsing, credential checks, token generation, and bearer validation
+ * in one place so each server can focus on its grant flow. Tokens are opaque,
+ * scoped, expiring entries in the caller's in-memory store.
+ */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Request } from '../../src/index.js';
 

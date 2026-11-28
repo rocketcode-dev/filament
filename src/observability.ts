@@ -1,3 +1,13 @@
+/**
+ * Collect request facts and policy timings under application observability
+ * settings, then apply request-local restrictions before finalizers run.
+ *
+ * Collection considers all configured outcomes until the response status is
+ * known. Header, cookie, and query permissions filter captured values; final
+ * status settings prune fields before consumers see the completed observation.
+ * RequestObserver owns this lifecycle, while RequestIdFactory supplies IDs.
+ * Finalizers choose where observations go; this module performs no export.
+ */
 import { randomInt } from 'node:crypto';
 import { STATUS_CODES } from 'node:http';
 import { defaultObservability } from './observability-defaults.js';
@@ -164,7 +174,9 @@ function formatRequestId(
   return `${date}-${time}-${milliseconds}${sequence}-${serviceId}`;
 }
 
-/** @internal Creates process-local, time-sortable request identifiers. */
+/**
+ * @internal Creates process-local, time-sortable request identifiers.
+ */
 export class RequestIdFactory {
   readonly serviceId: string;
   private lastTimestamp = -1;
@@ -217,7 +229,9 @@ function responseEndStatus(res: Response): ResponseEndStatus {
   return 'open';
 }
 
-/** @internal Owns collection and policy resolution for one request. */
+/**
+ * @internal Owns collection and policy resolution for one request.
+ */
 export class RequestObserver<
   T extends FrameworkMeta,
   C extends ContextMeta,
@@ -310,7 +324,9 @@ export class RequestObserver<
     if (res.committed) this.stopped = true;
   }
 
-  /** Resolve the final policy and prune before application finalizers consume. */
+  /**
+   * Resolve the final policy and prune before application finalizers consume.
+   */
   prepareForFinalizers(res: Response): void {
     if (!this.observability?.enabled || !this.collectionAllowed()) {
       this.removeCollectedDetails();

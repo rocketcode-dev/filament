@@ -44,6 +44,7 @@ import {
  * 
  * @example
  * ```typescript
+ * // Connect typed route metadata to authentication middleware and start HTTP.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  * }
@@ -204,12 +205,16 @@ export class Application<
     this.middlewares.push(handler);
   }
 
-  /** Register an asynchronous listener for each incoming body chunk. */
+  /**
+   * Register an asynchronous listener for each incoming body chunk.
+   */
   onRequestBody(reader: RequestBodyReader<T, C>): void {
     this.bodyReaders.push(reader);
   }
 
-  /** Register an asynchronous listener after all incoming body chunks. */
+  /**
+   * Register an asynchronous listener after all incoming body chunks.
+   */
   onRequestBodyEnd(handler: RequestBodyEndHandler<T, C>): void {
     this.bodyEndHandlers.push(handler);
   }
@@ -292,7 +297,9 @@ export class Application<
     return !res.closed;
   }
 
-  /** Apply instructions only after the coordinator accepts their owner. */
+  /**
+   * Apply instructions only after the coordinator accepts their owner.
+   */
   private async applyResponse(
     result: ResponseDescription, res: Response,
   ): Promise<void> {
@@ -675,8 +682,25 @@ export class Application<
   }
 
   /**
-   * Start the server. Returns a promise that resolves with the port number of
-   * the new server
+   * Start an HTTP or HTTPS server and resolve with its bound port.
+   *
+   * Pass a port alone for HTTP, or pass the protocol followed by an optional
+   * bind address and a port. Without an address, Node binds to the unspecified
+   * address (:: when IPv6 is available, otherwise 0.0.0.0). Port 0 asks the OS
+   * to choose an available port; the resolved value reports that actual port.
+   *
+   * Options are forwarded to Node's http.createServer or https.createServer.
+   * HTTPS callers supply TLS credentials through those options. Startup errors,
+   * including an occupied port or insufficient permissions, reject the promise.
+   * Use close() to stop accepting connections when finished.
+   *
+   * @example
+   * // Bind a local HTTP server to an available port for a test or local client.
+   * const port = await app.listen('http', '127.0.0.1', 0);
+   *
+   * @example
+   * // Serve HTTPS using PEM credentials loaded by the caller.
+   * await app.listen('https', 443, { key, cert });
    */
   async listen( // assumes http on all IP addresses
     port: number,
@@ -824,6 +848,7 @@ export class Application<
  * 
  * @example
  * ```typescript
+ * // Supply complete policy defaults when creating a typed application.
  * interface AppMeta extends FrameworkMeta {
  *   requiresAuth: boolean;
  *   rateLimit: number;

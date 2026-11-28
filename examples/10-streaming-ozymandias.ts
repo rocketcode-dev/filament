@@ -1,3 +1,9 @@
+/**
+ * Streaming response: deliver Ozymandias one line at a time from GET /poem.
+ * Set streaming mode before sending, await each chunk for backpressure, and end
+ * the response explicitly. Use --interval to change the delay between lines;
+ * a client such as curl --no-buffer makes incremental delivery visible.
+ */
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createApp, FrameworkMeta } from '../src/index.js';

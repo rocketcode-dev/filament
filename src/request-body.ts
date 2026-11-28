@@ -1,3 +1,12 @@
+/**
+ * Coordinate one request upload independently of the middleware chain.
+ *
+ * RequestBody enforces the byte limit and a deadline covering both upload and
+ * reader work. Chunk readers run in order with backpressure; end handlers finish
+ * before the buffered body resolves. Failure releases retained chunks, while
+ * cancellation interrupts pending work through the shared abort signal.
+ * The application decides when body failure takes priority over other policies.
+ */
 import type { IncomingMessage } from 'node:http';
 
 import { HttpError } from './errors.js';
@@ -9,7 +18,9 @@ import type {
   RequestBodyReader,
 } from './types.js';
 
-/** Owns one upload and its cancellation, independently of middleware. */
+/**
+ * Owns one upload and its cancellation, independently of middleware.
+ */
 export class RequestBody {
   readonly body: Promise<Buffer>;
   private bodyError?: Error;

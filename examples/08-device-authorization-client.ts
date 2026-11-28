@@ -1,3 +1,9 @@
+/**
+ * Device authorization client: obtain a token without a local browser flow.
+ * Request device and user codes, simulate approval on a second device, poll the
+ * token endpoint, then use the scoped token to save a note.
+ * Run the matching 08 server first and pass its address with --base-url.
+ */
 import { setTimeout as delay } from 'node:timers/promises';
 import { bearer, clientBaseUrl, jsonResponse, postForm } from './lib/oauth-client.js';
 

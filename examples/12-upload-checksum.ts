@@ -1,3 +1,9 @@
+/**
+ * Upload checksum: POST bytes to /checksum to compute SHA-256 incrementally.
+ * Chunk readers maintain request-local hash state and a byte count; the end
+ * handler finalises the digest, including for an empty upload. The route awaits
+ * req.body so all reader work finishes before it returns the checksum as JSON.
+ */
 import { createHash, type Hash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import {
@@ -39,6 +45,7 @@ app.onRequestBodyEnd(async req => {
 });
 
 app.post('/checksum', async (req, res) => {
+  // Wait for chunk readers and end validation before sending success.
   await req.body;
   await res.json({
     algorithm: 'sha256',

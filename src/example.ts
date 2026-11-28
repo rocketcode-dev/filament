@@ -1,8 +1,10 @@
-import { createApp, FrameworkMeta, HttpError } from './index.js';
-
 /**
- * Example application demonstrating Filament usage
+ * Getting started: typed metadata connects route declarations to middleware.
+ * Follow authentication, rate-limit inspection, and logging, then compare public
+ * routes with protected routes and route-specific overrides. The checks use
+ * demonstration data; the finalizer shows where request logging belongs.
  */
+import { createApp, FrameworkMeta, HttpError } from './index.js';
 
 // Define your application's metadata interface
 interface AppMeta extends FrameworkMeta {

@@ -1,3 +1,10 @@
+/**
+ * PKCE server: bind authorization codes to a public client's S256 challenge.
+ * The token route verifies the original verifier before issuing a scoped token;
+ * metadata-driven bearer middleware protects reading-list writes.
+ * Run the matching 07 client against the printed URL. Approval and token storage
+ * are simplified and in memory to make the protocol steps visible.
+ */
 import { parseArgs } from 'node:util';
 import { ContextMeta, createApp, FrameworkMeta } from '../src/index.js';
 import {

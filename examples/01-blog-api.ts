@@ -1,3 +1,9 @@
+/**
+ * Blog API: typed endpoint metadata drives authentication and role checks.
+ * Read the public and protected CRUD routes to see partial route metadata merged
+ * with defaults, path parameters, JSON responses, and early middleware rejection.
+ * Users and posts live in memory so the policy flow stays easy to follow.
+ */
 import { createApp, FrameworkMeta, HttpError } from '../src/index.js';
 import { parseArgs } from 'node:util';
 
@@ -5,11 +11,6 @@ const { port: portOption, silent = false } = parseArgs({
   options: { port: { type: 'string' }, silent: { type: 'boolean' } },
 }).values;
 const port = Number(portOption ?? 0);
-
-/**
- * Example 1: Simple Blog API
- * Demonstrates basic CRUD operations with authentication
- */
 
 interface BlogMeta extends FrameworkMeta {
   requiresAuth: boolean;

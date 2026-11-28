@@ -1,3 +1,10 @@
+/**
+ * Client credentials server: issue scoped tokens to a confidential service.
+ * The token endpoint checks HTTP Basic credentials and allowed scopes; endpoint
+ * metadata makes bearer middleware protect the text-analysis operation.
+ * Run the matching 09 client against the printed URL. The client registry and
+ * token store are in-memory fixtures for following the flow.
+ */
 import { parseArgs } from 'node:util';
 import { ContextMeta, createApp, FrameworkMeta } from '../src/index.js';
 import {

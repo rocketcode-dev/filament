@@ -7,17 +7,25 @@ interface ResponseEvents {
   send: [data: Buffer, length: number],
   sendChunk: [data: Buffer, length: number],
   end: [],
-  /** Emitted synchronously when the status and headers become immutable. */
+  /**
+   * Emitted synchronously when the status and headers become immutable.
+   */
   headers: [],
-  /** Emitted once when the client disconnects before the response finishes. */
+  /**
+   * Emitted once when the client disconnects before the response finishes.
+   */
   disconnect: [],
 }
 
 export interface ResponseContext {
   hasTransformers?: boolean,
-  /** Request cancellation clears response operations waiting on the body. */
+  /**
+   * Request cancellation clears response operations waiting on the body.
+   */
   signal?: AbortSignal,
-  /** Application-owned barrier before successful response data escapes. */
+  /**
+   * Application-owned barrier before successful response data escapes.
+   */
   beforeSend?: () => Promise<unknown> | undefined,
 }
 
@@ -30,6 +38,7 @@ export interface ResponseContext {
  *
  * @example
  * ```typescript
+ * // Set response metadata, then serialise and send a JSON result.
  * res.status(200)
  *   .headers.set('Content-Type', 'application/json');
  * await res.json({ success: true });
@@ -81,14 +90,20 @@ export class Response extends EventEmitter<ResponseEvents> {
    */
   private _committed = false;
 
-  /** Set when the native response closes before it finishes. */
+  /**
+   * Set when the native response closes before it finishes.
+   */
   private _disconnected = false;
 
-  /** Lets pending native operations settle promptly after a disconnect. */
+  /**
+   * Lets pending native operations settle promptly after a disconnect.
+   */
   private _disconnectPromise: Promise<void>;
   private _resolveDisconnect!: () => void;
 
-  /** The shared completion promises for idempotent lifecycle operations. */
+  /**
+   * The shared completion promises for idempotent lifecycle operations.
+   */
   private _pendingBodyClose?: Promise<void>;
   private _endPromise?: Promise<void>;
   private _commitPromise?: Promise<void>;
@@ -185,7 +200,9 @@ export class Response extends EventEmitter<ResponseEvents> {
     return this._committed;
   }
 
-  /** Whether the client disconnected before the response finished. */
+  /**
+   * Whether the client disconnected before the response finished.
+   */
   get disconnected(): boolean {
     return this._disconnected;
   }
@@ -342,7 +359,9 @@ export class Response extends EventEmitter<ResponseEvents> {
     return this._endPromise;
   }
 
-  /** Close logically now while deferring native writes until validation. */
+  /**
+   * Close logically now while deferring native writes until validation.
+   */
   private deferBodyClose(
     barrier: Promise<unknown>,
     operation: () => Promise<void>,

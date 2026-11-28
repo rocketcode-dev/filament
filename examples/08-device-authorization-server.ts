@@ -1,3 +1,10 @@
+/**
+ * Device authorization server: connect user approval to a device token grant.
+ * Issue device and user codes, accept simulated approval, and answer token polls
+ * until a scoped token can be issued. Metadata-driven middleware protects notes.
+ * Run the matching 08 client against the printed URL. Grants and tokens live in
+ * memory, and the approval route stands in for an authenticated browser session.
+ */
 import { parseArgs } from 'node:util';
 import { ContextMeta, createApp, FrameworkMeta } from '../src/index.js';
 import {

@@ -1,7 +1,9 @@
 import { Headers } from './headers.js';
 import type { InitHeader, ResponseDescription } from './types.js';
 
-/** An HTTP failure with optional response instructions. */
+/**
+ * An HTTP failure with optional response instructions.
+ */
 export class HttpError extends Error {
   readonly headers: Headers;
   readonly response?: ResponseDescription;

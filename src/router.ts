@@ -29,6 +29,7 @@ function escapeRegex(value: string): string {
  * 
  * @example
  * ```typescript
+ * // Compile named path segments into a pattern and ordered parameter names.
  * const { pattern, paramNames } = pathToRegex('/users/:id/posts/:postId');
  * // pattern: /^\\/users\\/([^\\/]+)\\/posts\\/([^\\/]+)$/
  * // paramNames: ['id', 'postId']
@@ -81,6 +82,7 @@ export function pathToRegex(path: string): {
  * 
  * @example
  * ```typescript
+ * // Match a concrete URL path and read its extracted id parameter.
  * const { pattern, paramNames } = pathToRegex('/users/:id');
  * const match = matchPath('/users/123', pattern, paramNames);
  * if (match) {

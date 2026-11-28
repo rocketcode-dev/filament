@@ -1,3 +1,9 @@
+/**
+ * Client credentials client: authenticate a service without a user redirect.
+ * Send HTTP Basic credentials with a requested scope, receive a bearer token,
+ * and use it to call the protected text-analysis endpoint.
+ * Run the matching 09 server first and pass its address with --base-url.
+ */
 import { bearer, clientBaseUrl, jsonResponse, postForm } from './lib/oauth-client.js';
 
 const baseUrl = clientBaseUrl();

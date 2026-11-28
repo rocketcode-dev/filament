@@ -1,3 +1,9 @@
+/**
+ * Shared terminal-client helpers for the OAuth examples.
+ * Read --base-url, send URL-encoded grant requests, check JSON responses, and
+ * build bearer headers. Each client uses these helpers against its paired server
+ * so the main example highlights the protocol sequence.
+ */
 import { parseArgs } from 'node:util';
 
 // All example clients target a separately running OAuth example server.

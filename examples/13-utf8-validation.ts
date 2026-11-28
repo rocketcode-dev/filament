@@ -1,3 +1,10 @@
+/**
+ * Upload validation: POST bytes to /validate-utf8 to check UTF-8 encoding.
+ * A request-local fatal TextDecoder keeps partial characters across chunks;
+ * the end handler flushes it to reject an incomplete trailing character.
+ * Reader failures raise HttpError(400), while the route awaits req.body before
+ * reporting a successful validation.
+ */
 import { parseArgs, TextDecoder } from 'node:util';
 import {
   type ContextMeta,

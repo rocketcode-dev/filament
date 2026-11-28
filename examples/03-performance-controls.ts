@@ -1,3 +1,9 @@
+/**
+ * Performance controls: endpoint metadata selects rate limits and caching.
+ * Follow the middleware from per-client counters to cached responses, then see
+ * how route overrides choose limits, cache lifetimes, and priority. In-memory
+ * state and simulated controls keep this a policy demonstration.
+ */
 import { createApp, FrameworkMeta } from '../src/index.js';
 import { Request } from '../src/types.js'
 import { parseArgs } from 'node:util';
@@ -6,11 +12,6 @@ const { port: portOption, silent = false } = parseArgs({
   options: { port: { type: 'string' }, silent: { type: 'boolean' } },
 }).values;
 const port = Number(portOption ?? 0);
-
-/**
- * Example 3: Advanced Rate Limiting and Caching
- * Demonstrates sophisticated metadata-driven performance controls
- */
 
 interface PerformanceMeta extends FrameworkMeta {
   rateLimit: {

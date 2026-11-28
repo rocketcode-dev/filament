@@ -1,3 +1,9 @@
+/**
+ * Content negotiation: endpoint metadata controls response representations.
+ * Middleware chooses a supported format, handlers produce JSON, and transformers
+ * render JSON, XML, CSV, or HTML with optional metadata and pretty printing.
+ * The compression step simulates headers and sizes; it does not compress bytes.
+ */
 import { createApp, FrameworkMeta } from '../src/index.js';
 import { parseArgs } from 'node:util';
 
@@ -5,11 +11,6 @@ const { port: portOption, silent = false } = parseArgs({
   options: { port: { type: 'string' }, silent: { type: 'boolean' } },
 }).values;
 const port = Number(portOption ?? 0);
-
-/**
- * Example 5: Content Negotiation and Response Transformation
- * Demonstrates metadata-driven response formatting and content types
- */
 
 interface ContentMeta extends FrameworkMeta {
   formats: ('json' | 'xml' | 'csv' | 'html')[];

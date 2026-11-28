@@ -1,3 +1,9 @@
+/**
+ * Observability: collect request facts and policy timings for finalizers.
+ * Enable fields explicitly, filter sensitive values, and use request context to
+ * suppress collection. A finalizer retains a small in-memory history that the
+ * diagnostic routes summarise; Filament leaves the export destination to you.
+ */
 import {
   ContextMeta,
   createApp,
@@ -11,14 +17,6 @@ const { port: portOption, silent = false } = parseArgs({
   options: { port: { type: 'string' }, silent: { type: 'boolean' } },
 }).values;
 const port = Number(portOption ?? 0);
-
-/**
- * Example 4: Gathering observability data
- *
- * Filament gathers request facts and policy timings. It deliberately does not
- * decide where they go: this example's finalizer keeps a small in-memory list
- * which the diagnostic endpoints summarize.
- */
 
 interface ObservabilityMeta extends FrameworkMeta {
   service: string;
